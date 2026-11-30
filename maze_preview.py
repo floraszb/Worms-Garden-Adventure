@@ -7,6 +7,7 @@ import pygame
 from graphics.maze_renderer import render_maze
 from graphics.scene_renderer import render_game_objects
 from graphics.camera import camera_basis as shared_camera_basis
+from graphics.camera_state import CameraState
 from graphics.follow_camera import (
     FOLLOW_PIXELS_PER_UNIT, FOLLOW_CAMERA_HEIGHT,
     build_follow_map, crop_follow_view,
@@ -439,7 +440,8 @@ def main():
 
     rows = len(game.maze)
     cols = len(game.maze[0])
-    camera_target = np.array([cols / 2.0, 0.0, rows / 2.0], dtype=float)
+    garden_target = np.array([cols / 2.0, 0.0, rows / 2.0], dtype=float)
+    camera_state = CameraState()
 
     yaw = 0.0
     camera_height = CAMERA_HEIGHT
@@ -472,7 +474,6 @@ def main():
     scene_dirty = True
     cached_image = None
     cached_depth = None
-    cached_eye = None
     cached_render_ms = 0.0
     cached_viewport = None
     cached_frame_width = RENDER_WIDTH
@@ -616,18 +617,22 @@ def main():
             elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
                 # Preserve the original click-to-firework interaction.
                 # The click is cast into 3D and intersected with ground Y=0.
-                if cached_eye is not None and cached_viewport is not None:
+                # Use the camera snapshot belonging to the frame currently
+                # visible on screen.  This remains correct even if V was
+                # pressed earlier in the same event batch.
+                presented_camera = camera_state.presented
+                if presented_camera is not None and cached_viewport is not None:
                     firework_position = screen_to_world_ground(
                         event.pos,
                         cached_viewport,
-                        cached_eye,
-                        camera_target,
-                        ("orthographic" if top_down_mode else projection),
+                        presented_camera.eye,
+                        presented_camera.target,
+                        presented_camera.projection,
                         cols,
                         rows,
                         render_width=cached_frame_width,
                         render_height=cached_frame_height,
-                        ortho_scale_override=(FOLLOW_PIXELS_PER_UNIT if top_down_mode else None),
+                        ortho_scale_override=presented_camera.ortho_scale,
                     )
                     if firework_position is not None:
                         particle_system.create_firework(firework_position)
@@ -801,18 +806,14 @@ def main():
                 frame_depth,
                 ortho_scale_override=FOLLOW_PIXELS_PER_UNIT,
             )
-            cached_eye = active_eye.copy()
-            camera_target = active_target.copy()
+            active_ortho_scale = FOLLOW_PIXELS_PER_UNIT
             cached_frame_width = view_width
             cached_frame_height = view_height
             active_projection = "orthographic"
             active_triangle_count = 2 + 12 * len(game.wall_boxes)
         else:
-            camera_target = np.array(
-                [cols / 2.0, 0.0, rows / 2.0], dtype=float
-            )
             camera_eye = calculate_camera_position(
-                camera_target,
+                garden_target,
                 yaw,
                 camera_distance,
                 camera_height,
@@ -827,15 +828,21 @@ def main():
                     width=RENDER_WIDTH,
                     height=RENDER_HEIGHT,
                     camera_position=camera_eye,
-                    target=camera_target,
+                    target=garden_target,
                     focal_length=focal_length,
                     projection=projection,
                     ortho_scale=ortho_scale,
                 )
                 cached_render_ms = (time.perf_counter() - render_start) * 1000.0
                 cached_image = np.ascontiguousarray(cached_image, dtype=np.uint8)
-                cached_eye = camera_eye.copy()
+                camera_state.cache_garden(
+                    camera_eye, garden_target, projection
+                )
                 scene_dirty = False
+
+            garden_camera = camera_state.garden
+            if garden_camera is None:
+                raise RuntimeError("Garden camera was not initialized with its framebuffer.")
 
             frame_image = cached_image.copy()
             frame_depth = cached_depth.copy()
@@ -846,8 +853,8 @@ def main():
                 game,
                 player_position,
                 player_heading,
-                cached_eye,
-                camera_target,
+                garden_camera.eye,
+                garden_camera.target,
                 focal_length,
                 projection=projection,
                 ortho_scale=ortho_scale,
@@ -860,16 +867,24 @@ def main():
             draw_particles_3d(
                 frame_surface,
                 particle_system,
-                cached_eye,
-                camera_target,
+                garden_camera.eye,
+                garden_camera.target,
                 projection,
                 frame_depth,
             )
             cached_frame_width = RENDER_WIDTH
             cached_frame_height = RENDER_HEIGHT
             active_projection = projection
+            active_ortho_scale = None
+            active_eye = garden_camera.eye
+            active_target = garden_camera.target
             active_triangle_count = triangle_count
 
+        # Save the camera pose for input that refers to the frame just drawn.
+        # In particular, do not let the follow camera replace the garden cache.
+        camera_state.set_presented(
+            active_eye, active_target, active_projection, active_ortho_scale
+        )
         cached_viewport = present_frame(screen, frame_surface)
         draw_hud(
             screen,
