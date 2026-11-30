@@ -7,7 +7,8 @@ from config import (
     old_screen_to_world,
     world_to_old_screen,
     PLAYER_START_HEIGHT,
-    START_CELL
+    START_CELL,
+    FINISH_CELL,
 )
 
 from world.maze import generate_maze, validate_maze
@@ -63,6 +64,9 @@ class TestMilestone1(unittest.TestCase):
         self.assertEqual(len(maze[0]), 23)
 
         self.assertTrue(validate_maze(maze))
+        # The western spawn boundary is closed; the finish remains an exit.
+        self.assertTrue(maze[START_CELL[1]][START_CELL[0]]["walls"]["W"])
+        self.assertFalse(maze[FINISH_CELL[1]][FINISH_CELL[0]]["walls"]["E"])
 
     def test_maze_reproducibility(self):
 

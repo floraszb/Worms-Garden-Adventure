@@ -8,6 +8,7 @@ from graphics.mesh import create_cube, transform_mesh
 from graphics.rasterizer import create_frame, rasterize_textured_triangle
 from graphics.textures import load_texture
 from graphics.transforms import compose_transform
+from graphics.landscape import render_landscape
 from world.maze3d import maze_to_wall_boxes
 
 
@@ -90,7 +91,7 @@ def draw_world_triangle(image, depth_buffer, world_vertices, uv_coordinates,
     if np.linalg.norm(normal) < 1e-10:
         return
 
-    intensity = calculate_lighting(normal, LIGHT_DIRECTION)
+    intensity = min(1.0, calculate_lighting(normal, LIGHT_DIRECTION) * 1.20 + 0.05)
     camera_vertices = [
         world_to_camera(vertex, camera_position, basis=basis)
         for vertex in world_vertices
@@ -152,13 +153,13 @@ def box_vertices(center, size):
     return transform_mesh(_UNIT_CUBE, model_matrix)
 
 
-def draw_wall_box(image, depth_buffer, wall, stone_texture,
+def draw_wall_box(image, depth_buffer, wall, stone_texture, moss_texture,
                   camera_position, basis, focal_length,
                   projection="perspective", ortho_scale=45.0):
     """Render visible wall faces; back-face culling avoids hidden work."""
     vertices = box_vertices(wall["center"], wall["size"])
 
-    for face in BOX_FACES:
+    for face_index, face in enumerate(BOX_FACES):
         quad = [vertices[index] for index in face]
         normal = calculate_face_normal(quad[0], quad[1], quad[2])
         face_center = np.mean(quad, axis=0)
@@ -167,8 +168,11 @@ def draw_wall_box(image, depth_buffer, wall, stone_texture,
         if np.dot(normal, np.asarray(camera_position) - face_center) <= 0.0:
             continue
 
+        # The upward-facing wall cap is carpeted with moss; the vertical
+        # faces keep their enchanted stone-brick texture.
+        face_texture = moss_texture if face_index == 4 else stone_texture
         draw_textured_quad(
-            image, depth_buffer, quad, stone_texture,
+            image, depth_buffer, quad, face_texture,
             camera_position, basis, focal_length,
             projection=projection, ortho_scale=ortho_scale,
         )
@@ -202,19 +206,51 @@ def render_maze(maze, width=1000, height=700, camera_position=None,
     basis = camera_basis(camera_position, target)
     image, depth_buffer = create_frame(width, height)
 
+    # A gentle lavender-to-peach twilight gradient remains visible above the
+    # garden floor.  It gives the world a warm storybook atmosphere without
+    # requiring a skybox texture or any external asset.
+    sky_top = np.array([119.0, 127.0, 177.0])
+    sky_horizon = np.array([235.0, 187.0, 177.0])
+    gradient = np.linspace(0.0, 1.0, height, dtype=float)[:, None, None]
+    sky_rows = sky_top[None, None, :] * (1.0 - gradient) + sky_horizon[None, None, :] * gradient
+    image[:] = np.clip(sky_rows, 0, 255).astype(np.uint8)
+
+    # Soft pastel cloud wisps are part of the background only; the depth buffer
+    # keeps all world geometry correctly in front of them.
+    yy, xx = np.mgrid[0:height, 0:width]
+    cloud_field = np.zeros((height, width), dtype=float)
+    for cx, cy, rx, ry, strength in (
+        (0.18 * width, 0.20 * height, 0.11 * width, 0.055 * height, 0.30),
+        (0.70 * width, 0.15 * height, 0.15 * width, 0.060 * height, 0.26),
+        (0.91 * width, 0.31 * height, 0.09 * width, 0.045 * height, 0.22),
+    ):
+        cloud_field += strength * np.exp(
+            -0.5 * (((xx - cx) / max(1.0, rx)) ** 2 + ((yy - cy) / max(1.0, ry)) ** 2)
+        )
+    cloud_field = np.clip(cloud_field, 0.0, 0.24)[..., None]
+    cloud_tint = np.array([255.0, 226.0, 222.0])[None, None, :]
+    image[:] = np.clip(image.astype(float) * (1.0 - cloud_field) + cloud_tint * cloud_field, 0, 255).astype(np.uint8)
+
     # Cached texture arrays are shared across renders; files are not reopened.
     grass_texture = load_texture("grass.png")
     stone_texture = load_texture("stone.png")
+    moss_texture = load_texture("moss.png")
 
+    # The lawn extends well beyond the walls to create a real garden setting.
+    # The decorative props are placed in this outer ring, never in the maze.
+    garden_margin = 16.0
+    left = -garden_margin
+    right = float(cols) + garden_margin
+    near = -garden_margin
+    far = float(rows) + garden_margin
     ground = [
-        np.array([0.0, 0.0, 0.0]),
-        np.array([0.0, 0.0, float(rows)]),
-        np.array([float(cols), 0.0, float(rows)]),
-        np.array([float(cols), 0.0, 0.0]),
+        np.array([left, 0.0, near]),
+        np.array([left, 0.0, far]),
+        np.array([right, 0.0, far]),
+        np.array([right, 0.0, near]),
     ]
     ground_uv = [
-        (0.0, 0.0), (0.0, float(rows)),
-        (float(cols), float(rows)), (float(cols), 0.0),
+        (left, near), (left, far), (right, far), (right, near),
     ]
     draw_textured_quad(
         image, depth_buffer, ground, grass_texture,
@@ -222,9 +258,16 @@ def render_maze(maze, width=1000, height=700, camera_position=None,
         projection=projection, ortho_scale=ortho_scale,
     )
 
+    # Static scenery is baked into the cached maze framebuffer, so it is only
+    # rasterized again when the camera or level changes.
+    render_landscape(
+        image, depth_buffer, cols, rows, camera_position, target,
+        focal_length, projection=projection, ortho_scale=ortho_scale,
+    )
+
     for wall in maze_to_wall_boxes(maze):
         draw_wall_box(
-            image, depth_buffer, wall, stone_texture,
+            image, depth_buffer, wall, stone_texture, moss_texture,
             camera_position, basis, focal_length,
             projection=projection, ortho_scale=ortho_scale,
         )

@@ -60,7 +60,7 @@ def draw_mesh(image, depth_buffer, mesh, position, object_scale, color,
         front_faces = valid_normals
 
     light_direction = _LIGHT_DIRECTION / np.linalg.norm(_LIGHT_DIRECTION)
-    light_values = 0.25 + 0.75 * np.maximum(0.0, world_normals @ light_direction)
+    light_values = 0.40 + 0.60 * np.maximum(0.0, world_normals @ light_direction)
     base_color = np.asarray(color, dtype=float)
     shaded_colors = np.clip(light_values[:, None] * base_color[None, :], 0, 255).astype(np.uint8)
 
@@ -125,13 +125,13 @@ def render_game_objects(image, depth_buffer, game, player_position,
         center[1] = 0.012
         draw_mesh(
             image, depth_buffer, _DISC, center, (0.29, 1.0, 0.23),
-            (8, 48, 96), camera_position, basis, focal_length,
+            (47, 149, 160), camera_position, basis, focal_length,
             projection=projection, ortho_scale=ortho_scale,
         )
         inner_center = center + np.array([0.0, 0.006, 0.0])
         draw_mesh(
             image, depth_buffer, _DISC, inner_center, (0.17, 1.0, 0.13),
-            (24, 92, 145), camera_position, basis, focal_length,
+            (28, 93, 133), camera_position, basis, focal_length,
             projection=projection, ortho_scale=ortho_scale,
         )
 
@@ -140,7 +140,7 @@ def render_game_objects(image, depth_buffer, game, player_position,
         if apple.collected:
             continue
         center = apple.position_at(game.elapsed_time)
-        apple_color = (190, 205, 215) if apple.kind == "silver" else (235, 155, 28)
+        apple_color = (207, 220, 237) if apple.kind == "silver" else (255, 190, 75)
         _draw_sphere(
             image, depth_buffer, center, (0.17, 0.205, 0.16),
             apple_color, camera_position, basis, focal_length,
@@ -152,6 +152,12 @@ def render_game_objects(image, depth_buffer, game, player_position,
             (105, 68, 34), camera_position, basis, focal_length,
             projection, ortho_scale,
         )
+        leaf_position = stem_position + np.array([0.075, 0.025, 0.0])
+        _draw_sphere(
+            image, depth_buffer, leaf_position, (0.075, 0.025, 0.040),
+            (91, 177, 89), camera_position, basis, focal_length,
+            projection, ortho_scale, rotation=(0.0, 0.0, -0.22),
+        )
 
     # Birds: rounded bodies, heads, and animated 3D wing meshes.
     for bird in game.birds:
@@ -159,7 +165,7 @@ def render_game_objects(image, depth_buffer, game, player_position,
         center = bird.position.copy()
         _draw_sphere(
             image, depth_buffer, center, (0.22, 0.105, 0.15),
-            (38, 44, 58), camera_position, basis, focal_length,
+            (104, 116, 153), camera_position, basis, focal_length,
             projection, ortho_scale, rotation=(0.0, heading, 0.0),
         )
         wing_angle = bird.wing_angle(game.elapsed_time)
@@ -167,7 +173,7 @@ def render_game_objects(image, depth_buffer, game, player_position,
             wing_position = center + np.array([side * 0.16, 0.025, -0.015])
             _draw_sphere(
                 image, depth_buffer, wing_position, (0.18, 0.035, 0.105),
-                (90, 103, 128), camera_position, basis, focal_length,
+                (180, 145, 199), camera_position, basis, focal_length,
                 projection, ortho_scale,
                 rotation=(0.0, 0.0, side * wing_angle),
             )
@@ -202,10 +208,10 @@ def render_game_objects(image, depth_buffer, game, player_position,
         horizontal /= length
 
     worm_segments = [
-        (0.14, (34, 120, 40)),
-        (0.15, (43, 150, 48)),
-        (0.16, (55, 174, 54)),
-        (0.19, (81, 202, 69)),
+        (0.14, (47, 145, 67)),
+        (0.15, (61, 169, 76)),
+        (0.16, (78, 190, 83)),
+        (0.19, (113, 218, 104)),
     ]
     head_position = np.asarray(player_position, dtype=float).copy()
     for index, (radius, color) in enumerate(worm_segments):
@@ -222,8 +228,14 @@ def render_game_objects(image, depth_buffer, game, player_position,
     for side in (-1.0, 1.0):
         eye_position = eye_base + side_vector * (0.065 * side)
         _draw_sphere(
-            image, depth_buffer, eye_position, (0.035, 0.038, 0.035),
-            (245, 245, 235), camera_position, basis, focal_length,
+            image, depth_buffer, eye_position, (0.040, 0.044, 0.040),
+            (255, 250, 232), camera_position, basis, focal_length,
+            projection, ortho_scale,
+        )
+        pupil_position = eye_position + horizontal * 0.026 + np.array([0.0, 0.0, 0.0])
+        _draw_sphere(
+            image, depth_buffer, pupil_position, (0.018, 0.022, 0.018),
+            (42, 55, 52), camera_position, basis, focal_length,
             projection, ortho_scale,
         )
 

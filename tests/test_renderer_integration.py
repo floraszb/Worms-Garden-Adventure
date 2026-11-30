@@ -42,6 +42,22 @@ class TestRendererIntegration(unittest.TestCase):
         self.assertTrue(np.isfinite(perspective_depth).any())
         self.assertTrue(np.isfinite(orthographic_depth).any())
 
+    def test_orthographic_view_has_continuous_ground_around_maze(self):
+        image, depth = render_maze(
+            self.game.maze,
+            width=120,
+            height=90,
+            camera_position=self.eye,
+            target=self.target,
+            focal_length=105.0,
+            projection="orthographic",
+            ortho_scale=3.9,
+        )
+        self.assertEqual(image.shape, (90, 120, 3))
+        # The extended lawn should cover the lower part of the orthographic
+        # viewport, rather than exposing a band of sky beneath the garden.
+        self.assertTrue(np.all(np.isfinite(depth[-8:, :])))
+
     def test_wall_geometry_uses_mesh_and_model_transform(self):
         wall = self.game.wall_boxes[0]
         # Rendering a maze must fill visible pixels and depth values.

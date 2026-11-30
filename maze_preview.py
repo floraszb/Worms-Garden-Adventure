@@ -46,7 +46,7 @@ CAMERA_YAW_STEP = 0.12
 CAMERA_HEIGHT_STEP = 1.0
 ZOOM_STEP = 1.5
 
-BACKGROUND = (17, 21, 32)
+BACKGROUND = (42, 43, 69)
 WHITE = (240, 240, 240)
 GREEN = (100, 220, 130)
 GOLD = (255, 190, 45)
@@ -292,6 +292,13 @@ def present_frame(screen, scene_surface):
     left = (window_width - display_width) // 2
     top = (window_height - display_height) // 2
     screen.blit(display_surface, (left, top))
+    pygame.draw.rect(
+        screen,
+        (196, 174, 151),
+        pygame.Rect(left - 2, top - 2, display_width + 4, display_height + 4),
+        width=2,
+        border_radius=8,
+    )
 
     return left, top, display_width, display_height, scale
 
@@ -309,56 +316,61 @@ def draw_hud(
     triangle_count,
     fps,
 ):
-    """Draw screen-space HUD after the 3D framebuffer, as required by the handbook."""
+    """Draw a soft, storybook-style HUD over the 3D garden."""
     window_width, window_height = screen.get_size()
+    cream = (250, 241, 220)
+    mint = (176, 220, 184)
+    gold = (255, 213, 135)
+    muted = (196, 209, 199)
+    panel_rect = pygame.Rect(14, 10, window_width - 28, 88)
 
-    pygame.draw.rect(screen, (20, 45, 36), (0, 0, window_width, 112))
-    pygame.draw.line(screen, (75, 135, 95), (0, 112), (window_width, 112), 2)
+    # Slightly translucent forest-glass panel with a pale green outline.
+    panel = pygame.Surface((panel_rect.width, panel_rect.height), pygame.SRCALPHA)
+    pygame.draw.rect(panel, (30, 53, 52, 232), panel.get_rect(), border_radius=18)
+    screen.blit(panel, panel_rect.topleft)
+    pygame.draw.rect(screen, (135, 184, 145), panel_rect, width=2, border_radius=18)
+
+    title = font.render("WORM'S GARDEN ADVENTURE", True, cream)
+    screen.blit(title, (panel_rect.x + 18, panel_rect.y + 10))
 
     elapsed_minutes = int(game.elapsed_time // 60)
     elapsed_seconds = int(game.elapsed_time % 60)
-
-    header = (
-        f"LEVEL: {game.level}     SCORE: {game.score}     "
-        f"APPLES: {game.collected_apples}/4     "
-        f"TIME: {elapsed_minutes:02d}:{elapsed_seconds:02d}"
+    stats = (
+        f"LEVEL  {game.level:02d}     SCORE  {game.score:04d}     "
+        f"APPLES  {game.collected_apples}/4     "
+        f"TIME  {elapsed_minutes:02d}:{elapsed_seconds:02d}"
     )
-    screen.blit(font.render(header, True, WHITE), (14, 8))
+    screen.blit(font.render(stats, True, gold), (panel_rect.x + 18, panel_rect.y + 43))
 
-    framebuffer_pixels = RENDER_WIDTH * RENDER_HEIGHT
-    details = (
-        f"{projection.upper()} | {quality_mode} | "
-        f"Framebuffer: {RENDER_WIDTH}x{RENDER_HEIGHT} "
-        f"({framebuffer_pixels:,} px) | "
-        f"Triangles: {triangle_count} | Maze render: {render_time_ms:.1f} ms"
+    diagnostics = (
+        f"{projection.upper()}  |  {quality_mode}  |  "
+        f"{RENDER_WIDTH}x{RENDER_HEIGHT}  |  {fps:.0f} FPS  |  "
+        f"{render_time_ms:.0f} ms render  |  {triangle_count} maze triangles"
     )
-    screen.blit(small_font.render(details, True, GREEN), (14, 42))
-
-    position_text = (
-        f"FPS: {fps:.1f} | Player: X={player_position[0]:.2f}, "
-        f"Y={player_position[1]:.2f}, Z={player_position[2]:.2f} | "
-        f"Birds: {len(game.birds)} | Water: {len(game.water_holes)}"
+    diagnostics_surface = small_font.render(diagnostics, True, muted)
+    screen.blit(
+        diagnostics_surface,
+        (panel_rect.right - diagnostics_surface.get_width() - 18, panel_rect.y + 14),
     )
-    screen.blit(small_font.render(position_text, True, WHITE), (14, 65))
 
     if status_message:
-        message_surface = small_font.render(status_message, True, GOLD)
-        screen.blit(
-            message_surface,
-            (max(14, window_width - message_surface.get_width() - 18), 88),
-        )
+        toast = small_font.render(status_message, True, (255, 226, 166))
+        toast_x = max(panel_rect.x + 18, min(panel_rect.right - toast.get_width() - 18,
+                                             window_width - toast.get_width() - 28))
+        screen.blit(toast, (toast_x, panel_rect.y + 70))
 
-    controls = [
-        "WASD / ARROWS: Move   SPACE: Jump   F: Firework at worm   LEFT CLICK: Firework on ground",
-        "P: Projection   R: Restart   Q/E: Orbit   PGUP/PGDN: Camera height   WHEEL: Zoom   C: Reset   ESC: Exit",
-        "Quality: 1 FAST | 2 BALANCED | 3 HIGH | 4 NATIVE | F5: Cycle quality",
-    ]
-    for index, line in enumerate(controls):
-        rendered = small_font.render(line, True, WHITE)
-        screen.blit(
-            rendered,
-            (14, window_height - 64 + index * 18),
-        )
+    footer_rect = pygame.Rect(14, window_height - 89, window_width - 28, 75)
+    footer = pygame.Surface((footer_rect.width, footer_rect.height), pygame.SRCALPHA)
+    pygame.draw.rect(footer, (30, 53, 52, 224), footer.get_rect(), border_radius=15)
+    screen.blit(footer, footer_rect.topleft)
+    pygame.draw.rect(screen, (111, 157, 125), footer_rect, width=1, border_radius=15)
+
+    controls_1 = "MOVE  WASD / ARROWS     JUMP  SPACE     ORBIT  Q / E     ZOOM  MOUSE WHEEL     HEIGHT  PAGE UP / DOWN"
+    controls_2 = "COLLECT ALL 4 APPLES TO UNLOCK THE EXIT     F: FIREWORK     CLICK: GROUND FIREWORK     P: PROJECTION     R: RESTART"
+    controls_3 = "C: RESET CAMERA     1-4 / F5: RENDER QUALITY     ESC: QUIT"
+    screen.blit(small_font.render(controls_1, True, cream), (footer_rect.x + 15, footer_rect.y + 7))
+    screen.blit(small_font.render(controls_2, True, mint), (footer_rect.x + 15, footer_rect.y + 29))
+    screen.blit(small_font.render(controls_3, True, (225, 203, 169)), (footer_rect.x + 15, footer_rect.y + 51))
 
 
 # =========================================================
@@ -374,11 +386,11 @@ def main():
         (WINDOW_WIDTH, WINDOW_HEIGHT),
         pygame.RESIZABLE,
     )
-    pygame.display.set_caption("Worm's Garden Adventure 3D")
+    pygame.display.set_caption("Worm's Garden Adventure 3D – The Enchanted Maze")
 
     clock = pygame.time.Clock()
-    font = pygame.font.SysFont("consolas", 19, bold=True)
-    small_font = pygame.font.SysFont("consolas", 13)
+    font = pygame.font.SysFont("segoeui", 18, bold=True)
+    small_font = pygame.font.SysFont("segoeui", 12)
 
     # M8-M10 game state.
     game = GameSession(seed=42)

@@ -91,8 +91,9 @@ def generate_maze(seed=None):
         else:
             stack.pop()
 
-    # Preserve the original entrance and exit
-    maze[START_CELL[1]][START_CELL[0]]["walls"]["W"] = False
+    # Keep the spawn fully enclosed so the player cannot leave the maze
+    # before beginning the route.  The finish-side opening remains the exit.
+    maze[START_CELL[1]][START_CELL[0]]["walls"]["W"] = True
     maze[FINISH_CELL[1]][FINISH_CELL[0]]["walls"]["E"] = False
 
     return maze
@@ -105,7 +106,7 @@ def generate_maze(seed=None):
 def validate_maze(maze):
     """
     Check maze dimensions, wall consistency,
-    entrance/exit and connectivity.
+    the closed spawn, finish exit, and connectivity.
     """
 
     assert len(maze) == ROWS
@@ -139,7 +140,7 @@ def validate_maze(maze):
     sx, sy = START_CELL
     fx, fy = FINISH_CELL
 
-    assert maze[sy][sx]["walls"]["W"] is False
+    assert maze[sy][sx]["walls"]["W"] is True
     assert maze[fy][fx]["walls"]["E"] is False
 
     # Check connectivity using breadth-first search

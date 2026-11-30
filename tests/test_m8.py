@@ -382,23 +382,24 @@ class TestWallCollision(unittest.TestCase):
         # Z movement remains possible.
         self.assertGreater(result[2], start[2])
 
-    def test_open_start_entrance_remains_passable(self):
+    def test_spawn_boundary_is_closed_and_blocks_escape(self):
 
         maze = generate_maze(seed=42)
         wall_boxes = maze_to_wall_boxes(maze)
 
         start = create_player_position()
-
         result = move_player(
             start,
             np.array([-1.0, 0.0, 0.0]),
-            dt=0.2,
-            wall_boxes=wall_boxes
+            dt=0.5,
+            wall_boxes=wall_boxes,
         )
 
-        # The original game leaves the western side
-        # of the starting cell open.
+        # The western boundary wall is present and collision keeps the
+        # player's full circular footprint inside the starting cell.
+        self.assertTrue(maze[START_CELL[1]][START_CELL[0]]["walls"]["W"])
         self.assertLess(result[0], start[0])
+        self.assertGreaterEqual(result[0], WORLD_WALL_THICKNESS / 2 + PLAYER_RADIUS_3D)
 
 
 # ==========================================

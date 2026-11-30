@@ -1,6 +1,6 @@
 # Worm's Garden Adventure 3D
 
-A Python/Pygame 3D labyrinth game developed for the Computer Graphics Programming course. The project keeps the original 2D game in `Start2Dto3D.py` as the preserved source/reference implementation and builds the 3D version in separate modules.
+A Python/Pygame 3D labyrinth game developed for the Computer Graphics Programming course. The current presentation uses a whimsical fairytale-garden style: twilight sky, lush meadow floor, moss-capped stone walls, low-poly trees, bushes, wildflowers, mushrooms, rocks, and crystals. The project keeps the original 2D game in `Start2Dto3D.py` as the preserved source/reference implementation and builds the 3D version in separate modules.
 
 ## Run the game
 
@@ -42,7 +42,7 @@ Collect all four apples (three silver apples worth 50 points each and one gold a
 
 - `config.py`: maze and world dimensions, movement, jumping, and hazard constants.
 - `world/`: maze generation and conversion of maze walls into 3D boxes.
-- `graphics/`: vectors, model transforms, meshes, camera/projection, rasterization, lighting, textures, and scene rendering.
+- `graphics/`: vectors, model transforms, meshes, camera/projection, rasterization, lighting, procedural textures, 3D gameplay objects, and the fairytale landscape.
 - `physics/`: horizontal movement, wall collision, jumping, and hazard collisions.
 - `game/`: game state, collectibles, birds, hazards, and level progression.
 - `maze_preview.py`: interactive Pygame game loop, camera controls, HUD, and particle effects.
@@ -73,4 +73,4 @@ The benchmark writes measurements to `m11_performance.csv` in the current folder
 
 ## Assets and submission evidence
 
-The grass and stone textures are generated procedurally by `graphics/textures.py`. No external model or image assets are needed. Course submission evidence (report, screenshots, and a recorded demonstration) is separate from this source-code folder and should be captured from the final run on the target machine.
+The grass, stone, and moss textures are generated procedurally by `graphics/textures.py`. Trees, bushes, flowers, mushrooms, rocks, and crystals are also procedural low-polygon meshes. No external model or image assets are needed. The spawn-side perimeter wall is closed to keep the worm inside the labyrinth; the finish-side exit remains open. Course submission evidence (report, screenshots, and a recorded demonstration) is separate from this source-code folder and should be captured from the final run on the target machine.
