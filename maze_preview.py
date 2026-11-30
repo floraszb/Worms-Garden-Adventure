@@ -557,7 +557,7 @@ def main():
         # M8: HORIZONTAL MOVEMENT AND WALL COLLISION
         # -------------------------------------------------
         keys = pygame.key.get_pressed()
-        direction = movement_direction(keys, pygame)
+        direction = movement_direction(keys, pygame, camera_yaw=yaw)
 
         moving = np.linalg.norm(direction) > 1e-8
         if moving:

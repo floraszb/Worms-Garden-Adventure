@@ -33,37 +33,51 @@ def create_player_position():
 # MOVEMENT INPUT
 # ==========================================
 
-def movement_direction(keys, pygame_module):
+def movement_direction(keys, pygame_module, camera_yaw=0.0):
     """
-    Convert WASD keyboard input into a normalized
-    direction vector in the X/Z ground plane.
+    Convert WASD / arrow-key input into a normalized ground-plane
+    direction relative to the camera's current horizontal orientation.
 
-    World directions:
-        W = North = -Z
-        S = South = +Z
-        A = West  = -X
-        D = East  = +X
+    Screen-relative controls:
+        Up / W     = camera-forward (toward the top of the view)
+        Down / S   = camera-backward (toward the bottom of the view)
+        Right / D  = camera-right
+        Left / A   = camera-left
 
-    Diagonal movement is normalized so it is not
-    faster than horizontal or vertical movement.
+    The camera orbits around the maze using the same yaw convention as
+    calculate_camera_position() in maze_preview.py. Consequently, rotating
+    the camera also rotates the player's movement basis, without changing
+    the controls or the maze's world coordinates.
+
+    Diagonal movement is normalized so it is not faster than horizontal
+    or vertical movement.
     """
 
-    # Preserve the original game's WASD and arrow-key controls.
     pressed_right = keys[pygame_module.K_d] or keys[pygame_module.K_RIGHT]
     pressed_left = keys[pygame_module.K_a] or keys[pygame_module.K_LEFT]
     pressed_down = keys[pygame_module.K_s] or keys[pygame_module.K_DOWN]
     pressed_up = keys[pygame_module.K_w] or keys[pygame_module.K_UP]
 
-    dx = float(bool(pressed_right)) - float(bool(pressed_left))
-    dz = float(bool(pressed_down)) - float(bool(pressed_up))
+    # Input on the screen-aligned axes: positive X is right, positive Y
+    # is forward/up. The resulting world direction is built below.
+    screen_right = float(bool(pressed_right)) - float(bool(pressed_left))
+    screen_forward = float(bool(pressed_up)) - float(bool(pressed_down))
 
-    direction = np.array(
-        [dx, 0.0, dz],
-        dtype=float
+    # Match the camera orbit convention:
+    # camera position = (sin(yaw) * distance, height, -cos(yaw) * distance)
+    # At yaw=0 the camera looks along +Z and its screen-right axis is +X.
+    sin_yaw = math.sin(float(camera_yaw))
+    cos_yaw = math.cos(float(camera_yaw))
+
+    camera_right = np.array([cos_yaw, 0.0, sin_yaw], dtype=float)
+    camera_forward = np.array([-sin_yaw, 0.0, cos_yaw], dtype=float)
+
+    direction = (
+        screen_right * camera_right
+        + screen_forward * camera_forward
     )
 
     length = np.linalg.norm(direction)
-
     if length > 1e-10:
         direction /= length
 

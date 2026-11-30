@@ -20,7 +20,7 @@ Run commands from the project root (the folder containing `maze_preview.py`). Te
 
 | Key | Action |
 |---|---|
-| `W`, `A`, `S`, `D` or arrow keys | Move the worm |
+| `W`, `A`, `S`, `D` or arrow keys | Move relative to the camera view (Up = toward the top of the screen) |
 | `SPACE` | Jump |
 | `F` | Launch a firework from the worm |
 | Left mouse click | Launch a firework at the clicked ground position |

@@ -101,7 +101,7 @@ class TestPlayerMovement(unittest.TestCase):
             np.array([0.0, 0.0, 0.0])
         )
 
-    def test_w_moves_north(self):
+    def test_w_moves_toward_top_of_default_camera_view(self):
 
         direction = movement_direction(
             FakeKeys({"w": True}),
@@ -110,10 +110,10 @@ class TestPlayerMovement(unittest.TestCase):
 
         np.testing.assert_array_equal(
             direction,
-            np.array([0.0, 0.0, -1.0])
+            np.array([0.0, 0.0, 1.0])
         )
 
-    def test_s_moves_south(self):
+    def test_s_moves_toward_bottom_of_default_camera_view(self):
 
         direction = movement_direction(
             FakeKeys({"s": True}),
@@ -122,7 +122,7 @@ class TestPlayerMovement(unittest.TestCase):
 
         np.testing.assert_array_equal(
             direction,
-            np.array([0.0, 0.0, 1.0])
+            np.array([0.0, 0.0, -1.0])
         )
 
     def test_a_moves_west(self):
@@ -150,10 +150,10 @@ class TestPlayerMovement(unittest.TestCase):
         )
 
 
-    def test_arrow_keys_move_in_original_directions(self):
+    def test_arrow_keys_follow_default_camera_view(self):
         expected = {
-            "up": np.array([0.0, 0.0, -1.0]),
-            "down": np.array([0.0, 0.0, 1.0]),
+            "up": np.array([0.0, 0.0, 1.0]),
+            "down": np.array([0.0, 0.0, -1.0]),
             "left": np.array([-1.0, 0.0, 0.0]),
             "right": np.array([1.0, 0.0, 0.0]),
         }
@@ -169,7 +169,7 @@ class TestPlayerMovement(unittest.TestCase):
         )
         self.assertAlmostEqual(np.linalg.norm(direction), 1.0)
         self.assertGreater(direction[0], 0.0)
-        self.assertLess(direction[2], 0.0)
+        self.assertGreater(direction[2], 0.0)
 
     def test_diagonal_direction_is_normalized(self):
 
@@ -187,7 +187,41 @@ class TestPlayerMovement(unittest.TestCase):
         )
 
         self.assertGreater(direction[0], 0)
-        self.assertLess(direction[2], 0)
+        self.assertGreater(direction[2], 0)
+
+    def test_camera_forward_rotates_with_camera_yaw(self):
+        # At a quarter turn, the camera looks toward -X instead of +Z.
+        direction = movement_direction(
+            FakeKeys({"up": True}),
+            FakePygame,
+            camera_yaw=np.pi / 2,
+        )
+        np.testing.assert_allclose(direction, [-1.0, 0.0, 0.0], atol=1e-12)
+
+    def test_camera_right_rotates_with_camera_yaw(self):
+        # At a quarter turn, screen-right points along +Z.
+        direction = movement_direction(
+            FakeKeys({"right": True}),
+            FakePygame,
+            camera_yaw=np.pi / 2,
+        )
+        np.testing.assert_allclose(direction, [0.0, 0.0, 1.0], atol=1e-12)
+
+    def test_camera_relative_diagonal_is_normalized_at_any_yaw(self):
+        direction = movement_direction(
+            FakeKeys({"w": True, "d": True}),
+            FakePygame,
+            camera_yaw=0.73,
+        )
+        self.assertAlmostEqual(np.linalg.norm(direction), 1.0)
+
+    def test_opposite_inputs_cancel_at_rotated_camera_angle(self):
+        direction = movement_direction(
+            FakeKeys({"up": True, "down": True, "left": True, "right": True}),
+            FakePygame,
+            camera_yaw=1.2,
+        )
+        np.testing.assert_allclose(direction, [0.0, 0.0, 0.0], atol=1e-12)
 
     def test_movement_is_frame_rate_independent(self):
 
