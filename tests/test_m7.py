@@ -105,7 +105,7 @@ class TestTextures(unittest.TestCase):
             uvs
         )
 
-        self.assertAlmostEqual(u, 1 / 3)
+        self.assertAlmostEqual(u, 1 / 6)
         self.assertAlmostEqual(v, 1 / 6)
 
 

@@ -1,5 +1,7 @@
 
 import random
+from functools import lru_cache
+from pathlib import Path
 
 import numpy as np
 from PIL import Image, ImageDraw
@@ -91,12 +93,20 @@ def create_stone_texture(
     return image
 
 
+@lru_cache(maxsize=8)
+def _load_texture_cached(path_string):
+    image = Image.open(path_string).convert("RGB")
+    texture = np.asarray(image, dtype=np.uint8).copy()
+    texture.setflags(write=False)
+    return texture
+
+
 def load_texture(path):
-    """Load an image and convert it into an RGB NumPy array."""
-
-    image = Image.open(path).convert("RGB")
-
-    return np.asarray(image)
+    """Load a texture once, resolving relative paths from the project root."""
+    texture_path = Path(path)
+    if not texture_path.is_absolute():
+        texture_path = Path(__file__).resolve().parents[1] / texture_path
+    return _load_texture_cached(str(texture_path.resolve()))
 
 
 def sample_texture(texture, u, v):

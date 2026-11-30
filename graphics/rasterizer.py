@@ -50,57 +50,52 @@ def rasterize_triangle(
     image,
     depth_buffer,
     projected_vertices,
-    color
+    color,
+    perspective_correct=True,
 ):
-    """
-    Draw a projected triangle using a depth buffer.
-
-    projected_vertices contains three (x, y, depth) values.
-    """
+    """Rasterize a solid triangle with vectorized barycentric and depth tests."""
     height, width, _ = image.shape
+    a, b, c = [np.asarray(vertex, dtype=float) for vertex in projected_vertices]
 
-    a = np.asarray(projected_vertices[0], dtype=float)
-    b = np.asarray(projected_vertices[1], dtype=float)
-    c = np.asarray(projected_vertices[2], dtype=float)
+    area = edge_function(a, b, c)
+    if abs(area) < 1e-9:
+        return
 
-    # Only inspect pixels inside the triangle's bounding box.
     min_x = max(0, int(np.floor(min(a[0], b[0], c[0]))))
     max_x = min(width - 1, int(np.ceil(max(a[0], b[0], c[0]))))
-
     min_y = max(0, int(np.floor(min(a[1], b[1], c[1]))))
     max_y = min(height - 1, int(np.ceil(max(a[1], b[1], c[1]))))
-
     if min_x > max_x or min_y > max_y:
         return
 
-    for py in range(min_y, max_y + 1):
-        for px in range(min_x, max_x + 1):
-            point = (px + 0.5, py + 0.5)
+    xs = np.arange(min_x, max_x + 1, dtype=float) + 0.5
+    ys = np.arange(min_y, max_y + 1, dtype=float) + 0.5
+    px, py = np.meshgrid(xs, ys)
 
-            weights = barycentric(point, a, b, c)
+    wa = ((px - b[0]) * (c[1] - b[1]) - (py - b[1]) * (c[0] - b[0])) / area
+    wb = ((px - c[0]) * (a[1] - c[1]) - (py - c[1]) * (a[0] - c[0])) / area
+    wc = 1.0 - wa - wb
+    inside = (wa >= -1e-8) & (wb >= -1e-8) & (wc >= -1e-8)
+    if not np.any(inside):
+        return
 
-            if weights is None:
-                continue
+    if perspective_correct:
+        inverse_depth = wa / a[2] + wb / b[2] + wc / c[2]
+        valid = inside & (inverse_depth > 0.0)
+        depth = np.full(inverse_depth.shape, np.inf, dtype=float)
+        depth[valid] = 1.0 / inverse_depth[valid]
+    else:
+        depth = wa * a[2] + wb * b[2] + wc * c[2]
+        valid = inside
 
-            wa, wb, wc = weights
+    target_depth = depth_buffer[min_y:max_y + 1, min_x:max_x + 1]
+    update = valid & (depth < target_depth)
+    if not np.any(update):
+        return
 
-            # Perspective-correct depth interpolation.
-            inverse_depth = (
-                wa / a[2]
-                + wb / b[2]
-                + wc / c[2]
-            )
-
-            if inverse_depth <= 0:
-                continue
-
-            depth = 1.0 / inverse_depth
-
-            # Smaller depth means closer to the camera.
-            if depth < depth_buffer[py, px]:
-                depth_buffer[py, px] = depth
-                image[py, px] = color
-
+    target_depth[update] = depth[update]
+    target_image = image[min_y:max_y + 1, min_x:max_x + 1]
+    target_image[update] = np.asarray(color, dtype=np.uint8)
 
 
 def rasterize_textured_triangle(
@@ -110,80 +105,74 @@ def rasterize_textured_triangle(
     uv_coordinates,
     texture,
     light_intensity=1.0,
-    perspective_correct=True
+    perspective_correct=True,
 ):
-    """Rasterize a textured triangle with selectable interpolation."""
+    """Rasterize a textured triangle using vectorized interpolation and Z-testing."""
     height, width, _ = image.shape
-
-    a, b, c = [
-        np.asarray(vertex, dtype=float)
-        for vertex in projected_vertices
-    ]
+    a, b, c = [np.asarray(vertex, dtype=float) for vertex in projected_vertices]
 
     if len(uv_coordinates) != 3:
         raise ValueError("A triangle must have exactly three UV coordinates.")
-
     if min(a[2], b[2], c[2]) <= 0:
         raise ValueError("Projected vertex depths must be positive.")
+
+    area = edge_function(a, b, c)
+    if abs(area) < 1e-9:
+        return
 
     min_x = max(0, int(np.floor(min(a[0], b[0], c[0]))))
     max_x = min(width - 1, int(np.ceil(max(a[0], b[0], c[0]))))
     min_y = max(0, int(np.floor(min(a[1], b[1], c[1]))))
     max_y = min(height - 1, int(np.ceil(max(a[1], b[1], c[1]))))
-
     if min_x > max_x or min_y > max_y:
         return
 
-    for py in range(min_y, max_y + 1):
-        for px in range(min_x, max_x + 1):
-            weights = barycentric(
-                (px + 0.5, py + 0.5),
-                a, b, c
-            )
+    xs = np.arange(min_x, max_x + 1, dtype=float) + 0.5
+    ys = np.arange(min_y, max_y + 1, dtype=float) + 0.5
+    px, py = np.meshgrid(xs, ys)
 
-            if weights is None:
-                continue
+    wa = ((px - b[0]) * (c[1] - b[1]) - (py - b[1]) * (c[0] - b[0])) / area
+    wb = ((px - c[0]) * (a[1] - c[1]) - (py - c[1]) * (a[0] - c[0])) / area
+    wc = 1.0 - wa - wb
+    inside = (wa >= -1e-8) & (wb >= -1e-8) & (wc >= -1e-8)
+    if not np.any(inside):
+        return
 
-            wa, wb, wc = weights
-            za, zb, zc = a[2], b[2], c[2]
+    za, zb, zc = a[2], b[2], c[2]
+    if perspective_correct:
+        inverse_depth = wa / za + wb / zb + wc / zc
+        valid = inside & (inverse_depth > 0.0)
+        depth = np.full(inverse_depth.shape, np.inf, dtype=float)
+        depth[valid] = 1.0 / inverse_depth[valid]
+    else:
+        depth = wa * za + wb * zb + wc * zc
+        valid = inside
 
-            if perspective_correct:
-                inverse_depth = wa / za + wb / zb + wc / zc
+    target_depth = depth_buffer[min_y:max_y + 1, min_x:max_x + 1]
+    update = valid & (depth < target_depth)
+    if not np.any(update):
+        return
 
-                if inverse_depth <= 0:
-                    continue
+    uvs = np.asarray(uv_coordinates, dtype=float)
+    if perspective_correct:
+        # Outside-triangle pixels can have zero/negative inverse depth.
+        # They are not written, but use a safe denominator to avoid warnings.
+        safe_inverse_depth = np.where(inverse_depth > 0.0, inverse_depth, 1.0)
+        u = (wa * uvs[0, 0] / za + wb * uvs[1, 0] / zb + wc * uvs[2, 0] / zc) / safe_inverse_depth
+        v = (wa * uvs[0, 1] / za + wb * uvs[1, 1] / zb + wc * uvs[2, 1] / zc) / safe_inverse_depth
+    else:
+        u = wa * uvs[0, 0] + wb * uvs[1, 0] + wc * uvs[2, 0]
+        v = wa * uvs[0, 1] + wb * uvs[1, 1] + wc * uvs[2, 1]
 
-                depth = 1.0 / inverse_depth
+    texture_height, texture_width, _ = texture.shape
+    texture_x = np.minimum((np.mod(u, 1.0) * texture_width).astype(np.int32), texture_width - 1)
+    texture_y = np.minimum((np.mod(v, 1.0) * texture_height).astype(np.int32), texture_height - 1)
+    sampled = texture[texture_y, texture_x].astype(float) * float(light_intensity)
+    shaded = np.clip(sampled, 0, 255).astype(np.uint8)
 
-                u, v = perspective_correct_uv(
-                    weights,
-                    (za, zb, zc),
-                    uv_coordinates
-                )
-            else:
-                # Orthographic projection: linear interpolation.
-                depth = wa * za + wb * zb + wc * zc
-
-                u = (
-                    wa * uv_coordinates[0][0]
-                    + wb * uv_coordinates[1][0]
-                    + wc * uv_coordinates[2][0]
-                )
-
-                v = (
-                    wa * uv_coordinates[0][1]
-                    + wb * uv_coordinates[1][1]
-                    + wc * uv_coordinates[2][1]
-                )
-
-            if depth >= depth_buffer[py, px]:
-                continue
-
-            base_color = sample_texture(texture, u, v)
-            final_color = apply_lighting(base_color, light_intensity)
-
-            image[py, px] = final_color
-            depth_buffer[py, px] = depth
+    target_depth[update] = depth[update]
+    target_image = image[min_y:max_y + 1, min_x:max_x + 1]
+    target_image[update] = shaded[update]
 
 
 def clip_triangle_near(triangle, near=0.1):

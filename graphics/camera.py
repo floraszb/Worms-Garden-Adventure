@@ -36,7 +36,7 @@ def camera_basis(eye, target, world_up=None):
     return right, up, forward
 
 
-def world_to_camera(point, eye, target):
+def world_to_camera(point, eye, target=None, basis=None):
     """
     Convert a point from world coordinates to camera coordinates.
 
@@ -46,7 +46,10 @@ def world_to_camera(point, eye, target):
     point = np.asarray(point, dtype=float)
     eye = np.asarray(eye, dtype=float)
 
-    right, up, forward = camera_basis(eye, target)
+    if basis is None:
+        right, up, forward = camera_basis(eye, target)
+    else:
+        right, up, forward = basis
 
     direction = point - eye
 

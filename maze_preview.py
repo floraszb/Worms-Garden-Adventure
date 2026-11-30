@@ -5,6 +5,11 @@ import numpy as np
 import pygame
 
 from graphics.maze_renderer import render_maze
+from graphics.scene_renderer import render_game_objects
+from graphics.camera import camera_basis as shared_camera_basis
+from graphics.render_quality import (
+    QUALITY_ORDER, calculate_render_dimensions, projection_scales,
+)
 from graphics.particles import ParticleSystem3D, SPARK_INTERVAL
 from config import CELL
 from game.state import GameSession
@@ -23,27 +28,16 @@ from physics.jumping import JumpController
 WINDOW_WIDTH = 1100
 WINDOW_HEIGHT = 800
 
-# Temporary debugging framebuffer. The current Python
-# software renderer is expensive, so keep this modest until
-# the rasterizer is optimized. The window scales this image
-# while preserving its aspect ratio.
+# Default software-renderer framebuffer. Higher quality presets increase
+# the sampling resolution while projection scales preserve the same framing.
 RENDER_WIDTH = 413
 RENDER_HEIGHT = 300
 
 # M11 quality modes. Heights are intentionally selectable because
 # renderer cost grows with pixel count. FAST also offers a practical
 # default for this CPU software renderer.
-QUALITY_PRESETS = {
-    "FAST": 300,
-    "BALANCED": 420,
-    "HIGH": 700,
-    "NATIVE": None,
-}
-QUALITY_ORDER = ["FAST", "BALANCED", "HIGH", "NATIVE"]
 DEFAULT_QUALITY = "FAST"
 
-FOCAL_LENGTH = 420.0
-ORTHO_SCALE = 13.0
 NEAR_PLANE = 0.1
 
 CAMERA_DISTANCE = 23.0
@@ -55,10 +49,7 @@ ZOOM_STEP = 1.5
 BACKGROUND = (17, 21, 32)
 WHITE = (240, 240, 240)
 GREEN = (100, 220, 130)
-RED = (235, 65, 75)
 GOLD = (255, 190, 45)
-BLUE = (40, 145, 225)
-DARK_BIRD = (25, 29, 42)
 
 
 # =========================================================
@@ -86,12 +77,12 @@ def calculate_camera_position(target, yaw, distance, height):
 
 
 def camera_basis(eye, target):
-    """Use the same positive-camera-Z convention as the renderer."""
-    forward = normalize(np.asarray(target) - np.asarray(eye))
-    world_up = np.array([0.0, 1.0, 0.0])
-    right = normalize(np.cross(world_up, forward))
-    up = normalize(np.cross(forward, right))
-    return right, up, forward
+    """Use the shared camera basis used by all 3D rendering code."""
+    return shared_camera_basis(eye, target)
+
+
+def active_projection_scales():
+    return projection_scales(RENDER_HEIGHT)
 
 
 def project_world_position(
@@ -102,11 +93,7 @@ def project_world_position(
     width,
     height,
 ):
-    """Project a 3D point using the renderer's camera convention.
-
-    The final Y flip matches the vertically flipped framebuffer
-    used below to correct the upside-down preview image.
-    """
+    """Project a 3D point using the renderer's positive-Z camera convention."""
     right, up, forward = camera_basis(eye, target)
     relative = np.asarray(position, dtype=float) - np.asarray(eye, dtype=float)
 
@@ -117,21 +104,19 @@ def project_world_position(
     if camera_z <= NEAR_PLANE:
         return None
 
+    focal_length, ortho_scale = projection_scales(height)
     if projection == "perspective":
-        screen_x = width * 0.5 + FOCAL_LENGTH * camera_x / camera_z
-        screen_y = height * 0.5 - FOCAL_LENGTH * camera_y / camera_z
+        screen_x = width * 0.5 + focal_length * camera_x / camera_z
+        screen_y = height * 0.5 - focal_length * camera_y / camera_z
     else:
-        screen_x = width * 0.5 + ORTHO_SCALE * camera_x
-        screen_y = height * 0.5 - ORTHO_SCALE * camera_y
-
-    # The maze framebuffer from the current preview is upside down.
-    screen_y = height - 1 - screen_y
+        screen_x = width * 0.5 + ortho_scale * camera_x
+        screen_y = height * 0.5 - ortho_scale * camera_y
 
     return int(round(screen_x)), int(round(screen_y)), camera_z
 
 
 # =========================================================
-# DEBUG OBJECT DRAWING
+# DEPTH-TESTED PARTICLE HELPERS
 # =========================================================
 
 def marker_is_visible(screen_position, camera_depth, world_radius, depth_buffer):
@@ -155,221 +140,15 @@ def marker_is_visible(screen_position, camera_depth, world_radius, depth_buffer)
 
 
 def projected_radius(world_radius, camera_depth, projection):
+    focal_length, ortho_scale = active_projection_scales()
     if projection == "perspective":
-        return max(2, int(FOCAL_LENGTH * world_radius / max(camera_depth, NEAR_PLANE)))
-    return max(2, int(ORTHO_SCALE * world_radius))
-
-
-def draw_world_marker(
-    surface,
-    position,
-    radius,
-    color,
-    eye,
-    target,
-    projection,
-    depth_buffer,
-    outline=(20, 25, 30),
-):
-    projected = project_world_position(
-        position,
-        eye,
-        target,
-        projection,
-        RENDER_WIDTH,
-        RENDER_HEIGHT,
-    )
-
-    if projected is None:
-        return None
-
-    if not marker_is_visible(projected, projected[2], radius, depth_buffer):
-        return None
-
-    x, y, camera_depth = projected
-    pixel_radius = projected_radius(radius, camera_depth, projection)
-
-    pygame.draw.circle(surface, outline, (x, y), pixel_radius + 1)
-    pygame.draw.circle(surface, color, (x, y), pixel_radius)
-
-    highlight_radius = max(1, pixel_radius // 3)
-    pygame.draw.circle(
-        surface,
-        tuple(min(255, int(channel * 1.25)) for channel in color),
-        (x - max(1, pixel_radius // 3), y - max(1, pixel_radius // 3)),
-        highlight_radius,
-    )
-
-    return x, y, pixel_radius
-
-
-def draw_game_objects(
-    surface,
-    game,
-    player_position,
-    player_heading,
-    eye,
-    target,
-    projection,
-    depth_buffer,
-):
-    """Draw temporary depth-tested gameplay markers over the maze.
-
-    These are diagnostic billboard markers, not the final 3D meshes.
-    They let us verify positions, animation and gameplay integration
-    before implementing the required low-polygon character/object meshes.
-    """
-
-    # Water hazards.
-    for hole in game.water_holes:
-        projected = project_world_position(
-            hole.position + np.array([0.0, 0.015, 0.0]),
-            eye,
-            target,
-            projection,
-            RENDER_WIDTH,
-            RENDER_HEIGHT,
-        )
-        if projected is None:
-            continue
-        x, y, z = projected
-        if not marker_is_visible(projected, z, 0.18, depth_buffer):
-            continue
-        radius = projected_radius(0.25, z, projection)
-        pygame.draw.ellipse(
-            surface,
-            (5, 35, 75),
-            (x - radius, y - max(2, radius // 2), 2 * radius, max(4, radius)),
-        )
-        pygame.draw.ellipse(
-            surface,
-            BLUE,
-            (x - radius // 2, y - max(1, radius // 4), radius, max(2, radius // 2)),
-            1,
-        )
-
-    # Apples: the same bobbed world position is used by collection logic.
-    for apple in game.apples:
-        if apple.collected:
-            continue
-        color = RED if apple.kind == "silver" else GOLD
-        marker = draw_world_marker(
-            surface,
-            apple.position_at(game.elapsed_time),
-            apple.radius,
-            color,
-            eye,
-            target,
-            projection,
-            depth_buffer,
-        )
-        if marker is not None:
-            x, y, radius = marker
-            pygame.draw.line(
-                surface,
-                (100, 65, 35),
-                (x, y - radius),
-                (x + 1, y - radius - max(2, radius // 2)),
-                max(1, radius // 5),
-            )
-
-    # Birds: body marker and animated wings.
-    for bird in game.birds:
-        marker = draw_world_marker(
-            surface,
-            bird.position,
-            0.20,
-            DARK_BIRD,
-            eye,
-            target,
-            projection,
-            depth_buffer,
-            outline=(5, 8, 15),
-        )
-        if marker is not None:
-            x, y, radius = marker
-            wing = math.sin(bird.wing_angle(game.elapsed_time))
-            wing_span = max(3, int(radius * 1.6))
-            wing_lift = int(wing * max(2, radius * 0.8))
-            pygame.draw.line(
-                surface,
-                (80, 90, 110),
-                (x - wing_span, y - wing_lift),
-                (x, y),
-                max(1, radius // 3),
-            )
-            pygame.draw.line(
-                surface,
-                (80, 90, 110),
-                (x, y),
-                (x + wing_span, y + wing_lift),
-                max(1, radius // 3),
-            )
-
-    # Worm: four simple spherical markers aligned with its heading.
-    heading = np.asarray(player_heading, dtype=float)
-    if np.linalg.norm(heading[[0, 2]]) < 1e-8:
-        heading = np.array([1.0, 0.0, 0.0])
-    else:
-        heading = normalize(np.array([heading[0], 0.0, heading[2]]))
-
-    worm_colors = [
-        (35, 125, 35),
-        (45, 155, 45),
-        (55, 175, 50),
-        (75, 195, 65),
-    ]
-    worm_radii = [0.14, 0.15, 0.16, 0.20]
-
-    for index, (color, radius) in enumerate(zip(worm_colors, worm_radii)):
-        segment_position = np.asarray(player_position, dtype=float) - heading * (0.17 * (3 - index))
-        draw_world_marker(
-            surface,
-            segment_position,
-            radius,
-            color,
-            eye,
-            target,
-            projection,
-            depth_buffer,
-            outline=(25, 75, 25),
-        )
-
-    # Start and finish markers.
-    start_position = np.array([0.5, 0.12, float(game.maze.__len__() // 2) + 0.5])
-    finish_position = np.array([
-        float(len(game.maze[0])) - 0.5,
-        0.12,
-        float(len(game.maze) // 2) + 0.5,
-    ])
-
-    draw_world_marker(
-        surface, start_position, 0.12, GREEN,
-        eye, target, projection, depth_buffer,
-    )
-    draw_world_marker(
-        surface, finish_position, 0.12, (235, 235, 235),
-        eye, target, projection, depth_buffer,
-    )
+        return max(2, int(focal_length * world_radius / max(camera_depth, NEAR_PLANE)))
+    return max(2, int(ortho_scale * world_radius))
 
 
 # =========================================================
 # M11 - RENDER SIZE, 3D FIREWORK RAY, AND PARTICLE DRAWING
 # =========================================================
-
-def calculate_render_dimensions(window_width, window_height, quality_mode):
-    """Return a framebuffer size that preserves the window aspect ratio."""
-    if window_width <= 0 or window_height <= 0:
-        raise ValueError("Window dimensions must be positive")
-    if quality_mode not in QUALITY_PRESETS:
-        raise ValueError(f"Unknown quality mode: {quality_mode}")
-
-    preset_height = QUALITY_PRESETS[quality_mode]
-    target_height = window_height if preset_height is None else preset_height
-    target_height = min(1200, max(160, int(target_height)))
-    target_width = max(1, int(round(window_width * target_height / window_height)))
-    return target_width, target_height
-
 
 def screen_to_world_ground(
     mouse_position,
@@ -402,21 +181,23 @@ def screen_to_world_ground(
     render_y = (mouse_y - top) / scale
 
     right, up, forward = camera_basis(eye, target)
-    camera_x = (render_x - RENDER_WIDTH * 0.5)
-    camera_y = (render_y - RENDER_HEIGHT * 0.5)
+    camera_x = render_x - RENDER_WIDTH * 0.5
+    # Screen Y grows downward; camera-space Y grows upward.
+    camera_y = RENDER_HEIGHT * 0.5 - render_y
+    focal_length, ortho_scale = active_projection_scales()
 
     if projection == "perspective":
         ray_direction = normalize(
             forward
-            + right * (camera_x / FOCAL_LENGTH)
-            + up * (camera_y / FOCAL_LENGTH)
+            + right * (camera_x / focal_length)
+            + up * (camera_y / focal_length)
         )
         ray_origin = np.asarray(eye, dtype=float)
     else:
         ray_origin = (
             np.asarray(eye, dtype=float)
-            + right * (camera_x / ORTHO_SCALE)
-            + up * (camera_y / ORTHO_SCALE)
+            + right * (camera_x / ortho_scale)
+            + up * (camera_y / ortho_scale)
         )
         ray_direction = forward
 
@@ -568,8 +349,8 @@ def draw_hud(
         )
 
     controls = [
-        "WASD: Move   SPACE: Jump   F: Firework at worm   LEFT CLICK: Firework on ground",
-        "P: Projection   R: Restart   ARROWS: Camera   WHEEL: Zoom   C: Reset camera   ESC: Exit",
+        "WASD / ARROWS: Move   SPACE: Jump   F: Firework at worm   LEFT CLICK: Firework on ground",
+        "P: Projection   R: Restart   Q/E: Orbit   PGUP/PGDN: Camera height   WHEEL: Zoom   C: Reset   ESC: Exit",
         "Quality: 1 FAST | 2 BALANCED | 3 HIGH | 4 NATIVE | F5: Cycle quality",
     ]
     for index, line in enumerate(controls):
@@ -593,7 +374,7 @@ def main():
         (WINDOW_WIDTH, WINDOW_HEIGHT),
         pygame.RESIZABLE,
     )
-    pygame.display.set_caption("Worm's Garden Adventure 3D - M11 Particles, HUD and Quality")
+    pygame.display.set_caption("Worm's Garden Adventure 3D")
 
     clock = pygame.time.Clock()
     font = pygame.font.SysFont("consolas", 19, bold=True)
@@ -637,7 +418,7 @@ def main():
 
     running = True
     scene_dirty = True
-    cached_scene = None
+    cached_image = None
     cached_depth = None
     cached_eye = None
     cached_render_ms = 0.0
@@ -715,19 +496,19 @@ def main():
                     camera_distance = CAMERA_DISTANCE
                     scene_dirty = True
 
-                elif event.key == pygame.K_LEFT:
+                elif event.key == pygame.K_q:
                     yaw -= CAMERA_YAW_STEP
                     scene_dirty = True
 
-                elif event.key == pygame.K_RIGHT:
+                elif event.key == pygame.K_e:
                     yaw += CAMERA_YAW_STEP
                     scene_dirty = True
 
-                elif event.key == pygame.K_UP:
+                elif event.key == pygame.K_PAGEUP:
                     camera_height = min(22.0, camera_height + CAMERA_HEIGHT_STEP)
                     scene_dirty = True
 
-                elif event.key == pygame.K_DOWN:
+                elif event.key == pygame.K_PAGEDOWN:
                     camera_height = max(3.0, camera_height - CAMERA_HEIGHT_STEP)
                     scene_dirty = True
 
@@ -873,54 +654,53 @@ def main():
         # -------------------------------------------------
         # RENDER STATIC MAZE ONLY WHEN CAMERA/LEVEL/SIZE CHANGES
         # -------------------------------------------------
-        if scene_dirty or cached_scene is None:
+        if scene_dirty or cached_image is None:
             render_start = time.perf_counter()
-            image, depth_buffer = render_maze(
+            focal_length, ortho_scale = active_projection_scales()
+            cached_image, cached_depth = render_maze(
                 game.maze,
                 width=RENDER_WIDTH,
                 height=RENDER_HEIGHT,
                 camera_position=camera_eye,
                 target=camera_target,
-                focal_length=FOCAL_LENGTH,
+                focal_length=focal_length,
                 projection=projection,
-                ortho_scale=ORTHO_SCALE,
+                ortho_scale=ortho_scale,
             )
             cached_render_ms = (time.perf_counter() - render_start) * 1000.0
-
-            # Align the NumPy framebuffer and Z-buffer with Pygame's
-            # top-left screen coordinate convention.
-            image = np.flipud(image)
-            cached_depth = np.flipud(depth_buffer) if depth_buffer is not None else None
-            image = np.ascontiguousarray(image, dtype=np.uint8)
-            cached_scene = pygame.image.frombuffer(
-                image.tobytes(),
-                (RENDER_WIDTH, RENDER_HEIGHT),
-                "RGB",
-            ).copy()
+            cached_image = np.ascontiguousarray(cached_image, dtype=np.uint8)
             cached_eye = camera_eye.copy()
             scene_dirty = False
 
-        # Dynamic objects and particles render after opaque geometry.
-        # Their projected centers are compared with the maze Z-buffer,
-        # preventing sparks and fireworks from shining through walls.
-        frame_surface = cached_scene.copy()
-        draw_game_objects(
-            frame_surface,
+        # Copy the cached opaque world and render live 3D meshes with the
+        # same Z-buffer. Dynamic geometry therefore occludes correctly.
+        frame_image = cached_image.copy()
+        frame_depth = cached_depth.copy()
+        focal_length, ortho_scale = active_projection_scales()
+        render_game_objects(
+            frame_image,
+            frame_depth,
             game,
             player_position,
             player_heading,
             cached_eye,
             camera_target,
-            projection,
-            cached_depth,
+            focal_length,
+            projection=projection,
+            ortho_scale=ortho_scale,
         )
+        frame_surface = pygame.image.frombuffer(
+            np.ascontiguousarray(frame_image).tobytes(),
+            (RENDER_WIDTH, RENDER_HEIGHT),
+            "RGB",
+        ).copy()
         draw_particles_3d(
             frame_surface,
             particle_system,
             cached_eye,
             camera_target,
             projection,
-            cached_depth,
+            frame_depth,
         )
 
         cached_viewport = present_frame(screen, frame_surface)

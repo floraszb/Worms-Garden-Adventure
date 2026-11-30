@@ -1,6 +1,6 @@
 import unittest
 
-from maze_preview import calculate_render_dimensions
+from graphics.render_quality import calculate_render_dimensions, projection_scales
 
 
 class TestM11RenderDimensions(unittest.TestCase):
@@ -25,6 +25,13 @@ class TestM11RenderDimensions(unittest.TestCase):
     def test_portrait_resize_preserves_aspect_ratio(self):
         width, height = calculate_render_dimensions(600, 900, "BALANCED")
         self.assertAlmostEqual(width / height, 600 / 900, delta=0.01)
+
+
+    def test_projection_scale_preserves_framing_between_quality_modes(self):
+        focal_fast, ortho_fast = projection_scales(300)
+        focal_high, ortho_high = projection_scales(700)
+        self.assertAlmostEqual(focal_high / focal_fast, 700 / 300)
+        self.assertAlmostEqual(ortho_high / ortho_fast, 700 / 300)
 
     def test_invalid_mode_is_rejected(self):
         with self.assertRaises(ValueError):

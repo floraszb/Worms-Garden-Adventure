@@ -30,6 +30,10 @@ class FakePygame:
     K_a = "a"
     K_s = "s"
     K_d = "d"
+    K_UP = "up"
+    K_LEFT = "left"
+    K_DOWN = "down"
+    K_RIGHT = "right"
 
 
 class FakeKeys:
@@ -144,6 +148,28 @@ class TestPlayerMovement(unittest.TestCase):
             direction,
             np.array([1.0, 0.0, 0.0])
         )
+
+
+    def test_arrow_keys_move_in_original_directions(self):
+        expected = {
+            "up": np.array([0.0, 0.0, -1.0]),
+            "down": np.array([0.0, 0.0, 1.0]),
+            "left": np.array([-1.0, 0.0, 0.0]),
+            "right": np.array([1.0, 0.0, 0.0]),
+        }
+        for key, direction_expected in expected.items():
+            with self.subTest(key=key):
+                direction = movement_direction(FakeKeys({key: True}), FakePygame)
+                np.testing.assert_array_equal(direction, direction_expected)
+
+    def test_wasd_and_arrow_keys_can_be_combined(self):
+        direction = movement_direction(
+            FakeKeys({"w": True, "right": True}),
+            FakePygame,
+        )
+        self.assertAlmostEqual(np.linalg.norm(direction), 1.0)
+        self.assertGreater(direction[0], 0.0)
+        self.assertLess(direction[2], 0.0)
 
     def test_diagonal_direction_is_normalized(self):
 

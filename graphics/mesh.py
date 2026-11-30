@@ -16,6 +16,21 @@ class Mesh:
         self.triangles = np.asarray(triangles, dtype=int)
         self.edges = np.asarray(edges, dtype=int)
 
+        if self.triangles.size:
+            triangle_vertices = self.vertices[self.triangles]
+            edge_a = triangle_vertices[:, 1] - triangle_vertices[:, 0]
+            edge_b = triangle_vertices[:, 2] - triangle_vertices[:, 0]
+            normals = np.cross(edge_a, edge_b)
+            lengths = np.linalg.norm(normals, axis=1)
+            valid = lengths > 1e-10
+            normals[valid] /= lengths[valid, None]
+            normals[~valid] = 0.0
+            self.face_normals = normals
+            self.face_centers = np.mean(triangle_vertices, axis=1)
+        else:
+            self.face_normals = np.empty((0, 3), dtype=float)
+            self.face_centers = np.empty((0, 3), dtype=float)
+
 
 def create_cube():
     """
@@ -115,3 +130,90 @@ def transform_mesh(mesh, model_matrix):
     transformed = (model_matrix @ homogeneous_vertices.T).T
 
     return transformed[:, :3]
+
+
+def create_uv_sphere(slices=8, stacks=5):
+    """Create a low-polygon unit sphere centered at the local origin.
+
+    The sphere has outward-facing triangles and is intended for simple
+    animated game objects such as the worm, apples, and birds.
+    """
+    if slices < 3:
+        raise ValueError("A sphere needs at least 3 longitude slices.")
+    if stacks < 2:
+        raise ValueError("A sphere needs at least 2 latitude stacks.")
+
+    vertices = [[0.0, 1.0, 0.0]]
+    rings = []
+
+    for stack in range(1, stacks):
+        phi = np.pi * stack / stacks
+        ring = []
+        for slice_index in range(slices):
+            theta = 2.0 * np.pi * slice_index / slices
+            ring.append(len(vertices))
+            vertices.append([
+                float(np.sin(phi) * np.cos(theta)),
+                float(np.cos(phi)),
+                float(np.sin(phi) * np.sin(theta)),
+            ])
+        rings.append(ring)
+
+    bottom_index = len(vertices)
+    vertices.append([0.0, -1.0, 0.0])
+    triangles = []
+
+    # Top cap: reverse order gives outward-facing normals.
+    first_ring = rings[0]
+    for index in range(slices):
+        following = (index + 1) % slices
+        triangles.append((0, first_ring[following], first_ring[index]))
+
+    # Connect adjacent latitude rings.
+    for ring_index in range(len(rings) - 1):
+        upper = rings[ring_index]
+        lower = rings[ring_index + 1]
+        for index in range(slices):
+            following = (index + 1) % slices
+            a = upper[index]
+            b = lower[index]
+            c = lower[following]
+            d = upper[following]
+            triangles.append((a, c, b))
+            triangles.append((a, d, c))
+
+    # Bottom cap.
+    last_ring = rings[-1]
+    for index in range(slices):
+        following = (index + 1) % slices
+        triangles.append((last_ring[index], last_ring[following], bottom_index))
+
+    edges = set()
+    for triangle in triangles:
+        for start, end in ((triangle[0], triangle[1]),
+                           (triangle[1], triangle[2]),
+                           (triangle[2], triangle[0])):
+            edges.add(tuple(sorted((start, end))))
+
+    return Mesh(vertices, triangles, sorted(edges))
+
+
+def create_disc(segments=8):
+    """Create a unit-radius flat disc on the local X/Z plane, facing +Y."""
+    if segments < 3:
+        raise ValueError("A disc needs at least 3 boundary segments.")
+
+    vertices = [[0.0, 0.0, 0.0]]
+    for index in range(segments):
+        angle = 2.0 * np.pi * index / segments
+        vertices.append([float(np.cos(angle)), 0.0, float(np.sin(angle))])
+
+    triangles = []
+    for index in range(segments):
+        current = index + 1
+        following = (index + 1) % segments + 1
+        triangles.append((0, following, current))
+
+    edges = [(index + 1, (index + 1) % segments + 1) for index in range(segments)]
+    edges.extend((0, index + 1) for index in range(segments))
+    return Mesh(vertices, triangles, edges)

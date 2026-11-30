@@ -48,15 +48,14 @@ def movement_direction(keys, pygame_module):
     faster than horizontal or vertical movement.
     """
 
-    dx = (
-        float(keys[pygame_module.K_d])
-        - float(keys[pygame_module.K_a])
-    )
+    # Preserve the original game's WASD and arrow-key controls.
+    pressed_right = keys[pygame_module.K_d] or keys[pygame_module.K_RIGHT]
+    pressed_left = keys[pygame_module.K_a] or keys[pygame_module.K_LEFT]
+    pressed_down = keys[pygame_module.K_s] or keys[pygame_module.K_DOWN]
+    pressed_up = keys[pygame_module.K_w] or keys[pygame_module.K_UP]
 
-    dz = (
-        float(keys[pygame_module.K_s])
-        - float(keys[pygame_module.K_w])
-    )
+    dx = float(bool(pressed_right)) - float(bool(pressed_left))
+    dz = float(bool(pressed_down)) - float(bool(pressed_up))
 
     direction = np.array(
         [dx, 0.0, dz],

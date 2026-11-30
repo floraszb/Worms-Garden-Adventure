@@ -1,8 +1,8 @@
 """Reproducible M11 software-renderer benchmark.
 
 Run from the project root, for example:
-    python benchmark_m11.py FAST
-    python benchmark_m11.py BALANCED
+    python -m tests.benchmark_m11 FAST
+    python -m tests.benchmark_m11 BALANCED
 
 The maze seed, camera, window aspect ratio, and scene stay fixed.
 One warm-up render is excluded; the reported value is the average
@@ -19,32 +19,19 @@ import numpy as np
 
 from game.state import GameSession
 from graphics.maze_renderer import render_maze
+from graphics.render_quality import calculate_render_dimensions, projection_scales
 
 
-QUALITY_HEIGHTS = {
-    "FAST": 300,
-    "BALANCED": 420,
-    "HIGH": 700,
-    "NATIVE": None,
-}
+QUALITY_HEIGHTS = ("FAST", "BALANCED", "HIGH", "NATIVE")
 
 
 def render_dimensions(window_width, window_height, mode):
-    if window_width <= 0 or window_height <= 0:
-        raise ValueError("Window dimensions must be positive")
-    if mode not in QUALITY_HEIGHTS:
-        raise ValueError(f"Unknown quality mode: {mode}")
-
-    preset_height = QUALITY_HEIGHTS[mode]
-    height = window_height if preset_height is None else preset_height
-    height = min(1200, max(160, int(height)))
-    width = max(1, round(window_width * height / window_height))
-    return int(width), int(height)
+    return calculate_render_dimensions(window_width, window_height, mode)
 
 
 def main():
     parser = argparse.ArgumentParser(description="Measure M11 renderer performance")
-    parser.add_argument("mode", choices=tuple(QUALITY_HEIGHTS), help="Quality mode to measure")
+    parser.add_argument("mode", choices=QUALITY_HEIGHTS, help="Quality mode to measure")
     parser.add_argument("--samples", type=int, default=3, help="Measured renders after warm-up (default: 3)")
     parser.add_argument("--window-width", type=int, default=1100)
     parser.add_argument("--window-height", type=int, default=800)
@@ -73,14 +60,15 @@ def main():
     # triangles for each six-faced rectangular wall box.
     triangle_count = 2 + 12 * len(session.wall_boxes)
 
+    focal_length, ortho_scale = projection_scales(height)
     common = dict(
         width=width,
         height=height,
         camera_position=eye,
         target=target,
-        focal_length=420.0,
+        focal_length=focal_length,
         projection="perspective",
-        ortho_scale=13.0,
+        ortho_scale=ortho_scale,
     )
 
     print(f"Mode: {args.mode}")
