@@ -48,6 +48,26 @@ PLAYER_SPEED_3D = BALL_SPEED / CELL
 
 PLAYER_START_HEIGHT = PLAYER_RADIUS_3D
 
+# ==========================================
+# JUMPING AND HAZARDS - M9
+# ==========================================
+
+JUMP_GRAVITY_3D = 10.0
+JUMP_SPEED_3D = 3.2
+JUMP_COOLDOWN = 0.65
+
+WATER_HOLE_COUNT = 9
+WATER_HOLE_RADIUS = 13
+WATER_HOLE_RADIUS_3D = WATER_HOLE_RADIUS / CELL
+
+ENEMY_RADIUS = 10
+ENEMY_RADIUS_3D = ENEMY_RADIUS / CELL
+
+ENEMY_SPEED = 75
+ENEMY_SPEED_3D = ENEMY_SPEED / CELL
+
+# A grounded worm cannot safely cross a water hazard.
+WATER_SAFE_CLEARANCE_3D = 0.08
 
 # ==========================================
 # COORDINATE CONVERSIONS
