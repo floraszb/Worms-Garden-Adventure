@@ -7,6 +7,10 @@ import pygame
 from graphics.maze_renderer import render_maze
 from graphics.scene_renderer import render_game_objects
 from graphics.camera import camera_basis as shared_camera_basis
+from graphics.follow_camera import (
+    FOLLOW_PIXELS_PER_UNIT, FOLLOW_CAMERA_HEIGHT,
+    build_follow_map, crop_follow_view,
+)
 from graphics.render_quality import (
     QUALITY_ORDER, calculate_render_dimensions, projection_scales,
 )
@@ -92,6 +96,7 @@ def project_world_position(
     projection,
     width,
     height,
+    ortho_scale_override=None,
 ):
     """Project a 3D point using the renderer's positive-Z camera convention."""
     right, up, forward = camera_basis(eye, target)
@@ -105,6 +110,8 @@ def project_world_position(
         return None
 
     focal_length, ortho_scale = projection_scales(height)
+    if ortho_scale_override is not None:
+        ortho_scale = float(ortho_scale_override)
     if projection == "perspective":
         screen_x = width * 0.5 + focal_length * camera_x / camera_z
         screen_y = height * 0.5 - focal_length * camera_y / camera_z
@@ -119,11 +126,16 @@ def project_world_position(
 # DEPTH-TESTED PARTICLE HELPERS
 # =========================================================
 
-def marker_is_visible(screen_position, camera_depth, world_radius, depth_buffer):
+def marker_is_visible(
+    screen_position, camera_depth, world_radius, depth_buffer,
+    width=None, height=None,
+):
     """Avoid drawing a marker when its center is hidden by a wall."""
     x, y, _ = screen_position
+    width = RENDER_WIDTH if width is None else int(width)
+    height = RENDER_HEIGHT if height is None else int(height)
 
-    if not (0 <= x < RENDER_WIDTH and 0 <= y < RENDER_HEIGHT):
+    if not (0 <= x < width and 0 <= y < height):
         return False
 
     if depth_buffer is None:
@@ -139,8 +151,10 @@ def marker_is_visible(screen_position, camera_depth, world_radius, depth_buffer)
     return not math.isfinite(nearest_depth) or marker_front_depth <= nearest_depth + 0.03
 
 
-def projected_radius(world_radius, camera_depth, projection):
+def projected_radius(world_radius, camera_depth, projection, ortho_scale_override=None):
     focal_length, ortho_scale = active_projection_scales()
+    if ortho_scale_override is not None:
+        ortho_scale = float(ortho_scale_override)
     if projection == "perspective":
         return max(2, int(focal_length * world_radius / max(camera_depth, NEAR_PLANE)))
     return max(2, int(ortho_scale * world_radius))
@@ -158,6 +172,9 @@ def screen_to_world_ground(
     projection,
     maze_columns,
     maze_rows,
+    render_width=None,
+    render_height=None,
+    ortho_scale_override=None,
 ):
     """Cast a screen click into the 3D scene and intersect ground Y=0.
 
@@ -179,12 +196,16 @@ def screen_to_world_ground(
 
     render_x = (mouse_x - left) / scale
     render_y = (mouse_y - top) / scale
+    render_width = RENDER_WIDTH if render_width is None else int(render_width)
+    render_height = RENDER_HEIGHT if render_height is None else int(render_height)
 
     right, up, forward = camera_basis(eye, target)
-    camera_x = render_x - RENDER_WIDTH * 0.5
+    camera_x = render_x - render_width * 0.5
     # Screen Y grows downward; camera-space Y grows upward.
-    camera_y = RENDER_HEIGHT * 0.5 - render_y
-    focal_length, ortho_scale = active_projection_scales()
+    camera_y = render_height * 0.5 - render_y
+    focal_length, ortho_scale = projection_scales(render_height)
+    if ortho_scale_override is not None:
+        ortho_scale = float(ortho_scale_override)
 
     if projection == "perspective":
         ray_direction = normalize(
@@ -226,8 +247,10 @@ def draw_particles_3d(
     target,
     projection,
     depth_buffer,
+    ortho_scale_override=None,
 ):
     """Project 3D particles and depth-test them against opaque maze geometry."""
+    surface_width, surface_height = surface.get_size()
     for particle in particle_system.particles:
         world_radius = max(0.025, float(particle["size"]) / CELL)
         projected = project_world_position(
@@ -235,8 +258,9 @@ def draw_particles_3d(
             eye,
             target,
             projection,
-            RENDER_WIDTH,
-            RENDER_HEIGHT,
+            surface_width,
+            surface_height,
+            ortho_scale_override=ortho_scale_override,
         )
         if projected is None:
             continue
@@ -246,11 +270,16 @@ def draw_particles_3d(
             projected[2],
             world_radius,
             depth_buffer,
+            width=surface_width,
+            height=surface_height,
         ):
             continue
 
         x, y, camera_depth = projected
-        radius = projected_radius(world_radius, camera_depth, projection)
+        radius = projected_radius(
+            world_radius, camera_depth, projection,
+            ortho_scale_override=ortho_scale_override,
+        )
         fade = max(0.0, min(1.0, particle["life"] / particle["max_life"]))
         color = tuple(
             max(0, min(255, int(channel * fade)))
@@ -275,13 +304,14 @@ def draw_particles_3d(
 def present_frame(screen, scene_surface):
     """Scale the framebuffer into the window without changing its aspect ratio."""
     window_width, window_height = screen.get_size()
+    source_width, source_height = scene_surface.get_size()
     scale = min(
-        window_width / RENDER_WIDTH,
-        window_height / RENDER_HEIGHT,
+        window_width / source_width,
+        window_height / source_height,
     )
 
-    display_width = max(1, int(round(RENDER_WIDTH * scale)))
-    display_height = max(1, int(round(RENDER_HEIGHT * scale)))
+    display_width = max(1, int(round(source_width * scale)))
+    display_height = max(1, int(round(source_height * scale)))
 
     display_surface = pygame.transform.smoothscale(
         scene_surface,
@@ -315,6 +345,7 @@ def draw_hud(
     quality_mode,
     triangle_count,
     fps,
+    camera_mode="GARDEN",
 ):
     """Draw a soft, storybook-style HUD over the 3D garden."""
     window_width, window_height = screen.get_size()
@@ -343,7 +374,7 @@ def draw_hud(
     screen.blit(font.render(stats, True, gold), (panel_rect.x + 18, panel_rect.y + 43))
 
     diagnostics = (
-        f"{projection.upper()}  |  {quality_mode}  |  "
+        f"{camera_mode} VIEW  |  {projection.upper()}  |  {quality_mode}  |  "
         f"{RENDER_WIDTH}x{RENDER_HEIGHT}  |  {fps:.0f} FPS  |  "
         f"{render_time_ms:.0f} ms render  |  {triangle_count} maze triangles"
     )
@@ -365,9 +396,13 @@ def draw_hud(
     screen.blit(footer, footer_rect.topleft)
     pygame.draw.rect(screen, (111, 157, 125), footer_rect, width=1, border_radius=15)
 
-    controls_1 = "MOVE  WASD / ARROWS     JUMP  SPACE     ORBIT  Q / E     ZOOM  MOUSE WHEEL     HEIGHT  PAGE UP / DOWN"
-    controls_2 = "COLLECT ALL 4 APPLES TO UNLOCK THE EXIT     F: FIREWORK     CLICK: GROUND FIREWORK     P: PROJECTION     R: RESTART"
-    controls_3 = "C: RESET CAMERA     1-4 / F5: RENDER QUALITY     ESC: QUIT"
+    controls_1 = "MOVE  WASD / ARROWS     JUMP  SPACE     TELEPORT  T     FOLLOW VIEW  V"
+    if camera_mode == "FOLLOW":
+        controls_2 = "FOLLOW CAMERA TRACKS THE WORM     PRESS V TO RETURN TO THE GARDEN VIEW"
+        controls_3 = "F: FIREWORK     CLICK: FIREWORK     R: RESTART     ESC: QUIT"
+    else:
+        controls_2 = "ORBIT  Q / E     ZOOM  MOUSE WHEEL     HEIGHT  PAGE UP / DOWN     F: FIREWORK     CLICK: FIREWORK"
+        controls_3 = "P: PROJECTION     C: RESET CAMERA     R: RESTART     1-4 / F5: QUALITY     ESC: QUIT"
     screen.blit(small_font.render(controls_1, True, cream), (footer_rect.x + 15, footer_rect.y + 7))
     screen.blit(small_font.render(controls_2, True, mint), (footer_rect.x + 15, footer_rect.y + 29))
     screen.blit(small_font.render(controls_3, True, (225, 203, 169)), (footer_rect.x + 15, footer_rect.y + 51))
@@ -411,6 +446,11 @@ def main():
     camera_distance = CAMERA_DISTANCE
     projection = "perspective"
     quality_mode = DEFAULT_QUALITY
+    top_down_mode = False
+    follow_map_image = None
+    follow_map_depth = None
+    follow_map_target = None
+    finish_warning_active = False
 
     def apply_quality_mode(mode):
         nonlocal scene_dirty
@@ -435,6 +475,8 @@ def main():
     cached_eye = None
     cached_render_ms = 0.0
     cached_viewport = None
+    cached_frame_width = RENDER_WIDTH
+    cached_frame_height = RENDER_HEIGHT
 
     # Approximate submitted-triangle count for this renderer:
     # 2 floor triangles plus 12 triangles per opaque wall box.
@@ -473,6 +515,29 @@ def main():
                 elif event.key == pygame.K_SPACE:
                     jump_controller.start_jump()
 
+                elif event.key == pygame.K_t:
+                    try:
+                        player_position = game.random_safe_teleport_position(
+                            player_position
+                        )
+                        jump_controller.reset()
+                        spark_timer = 0.0
+                        finish_warning_active = False
+                        status_message = "✨ Teleported to a random safe part of the maze!"
+                        status_remaining = 2.5
+                    except RuntimeError as error:
+                        status_message = str(error)
+                        status_remaining = 2.5
+
+                elif event.key == pygame.K_v:
+                    top_down_mode = not top_down_mode
+                    cached_viewport = None
+                    if top_down_mode:
+                        status_message = "Top-down follow view enabled — press V to return"
+                    else:
+                        status_message = "Original garden camera restored"
+                    status_remaining = 2.5
+
                 elif event.key == pygame.K_f:
                     # Handbook-approved 3D firework spawn rule:
                     # launch from the worm's current world position.
@@ -482,7 +547,7 @@ def main():
                     status_message = "3D firework launched from worm position"
                     status_remaining = 2.0
 
-                elif event.key == pygame.K_p:
+                elif event.key == pygame.K_p and not top_down_mode:
                     projection = (
                         "orthographic"
                         if projection == "perspective"
@@ -498,6 +563,10 @@ def main():
                     particle_system.clear()
                     spark_timer = 0.0
                     triangle_count = 2 + 12 * len(game.wall_boxes)
+                    follow_map_image = None
+                    follow_map_depth = None
+                    follow_map_target = None
+                    finish_warning_active = False
                     status_message = "Run restarted; old particles cleared"
                     status_remaining = 2.0
                     scene_dirty = True
@@ -508,19 +577,19 @@ def main():
                     camera_distance = CAMERA_DISTANCE
                     scene_dirty = True
 
-                elif event.key == pygame.K_q:
+                elif event.key == pygame.K_q and not top_down_mode:
                     yaw -= CAMERA_YAW_STEP
                     scene_dirty = True
 
-                elif event.key == pygame.K_e:
+                elif event.key == pygame.K_e and not top_down_mode:
                     yaw += CAMERA_YAW_STEP
                     scene_dirty = True
 
-                elif event.key == pygame.K_PAGEUP:
+                elif event.key == pygame.K_PAGEUP and not top_down_mode:
                     camera_height = min(22.0, camera_height + CAMERA_HEIGHT_STEP)
                     scene_dirty = True
 
-                elif event.key == pygame.K_PAGEDOWN:
+                elif event.key == pygame.K_PAGEDOWN and not top_down_mode:
                     camera_height = max(3.0, camera_height - CAMERA_HEIGHT_STEP)
                     scene_dirty = True
 
@@ -538,7 +607,7 @@ def main():
                     status_message = f"Quality mode: {quality_mode}"
                     status_remaining = 2.0
 
-            elif event.type == pygame.MOUSEWHEEL:
+            elif event.type == pygame.MOUSEWHEEL and not top_down_mode:
                 camera_distance = float(
                     np.clip(camera_distance - event.y * ZOOM_STEP, 8.0, 45.0)
                 )
@@ -553,9 +622,12 @@ def main():
                         cached_viewport,
                         cached_eye,
                         camera_target,
-                        projection,
+                        ("orthographic" if top_down_mode else projection),
                         cols,
                         rows,
+                        render_width=cached_frame_width,
+                        render_height=cached_frame_height,
+                        ortho_scale_override=(FOLLOW_PIXELS_PER_UNIT if top_down_mode else None),
                     )
                     if firework_position is not None:
                         particle_system.create_firework(firework_position)
@@ -569,7 +641,8 @@ def main():
         # M8: HORIZONTAL MOVEMENT AND WALL COLLISION
         # -------------------------------------------------
         keys = pygame.key.get_pressed()
-        direction = movement_direction(keys, pygame, camera_yaw=yaw)
+        movement_yaw = 0.0 if top_down_mode else yaw
+        direction = movement_direction(keys, pygame, camera_yaw=movement_yaw)
 
         moving = np.linalg.norm(direction) > 1e-8
         if moving:
@@ -615,15 +688,27 @@ def main():
                 particle_system.clear()
                 spark_timer = 0.0
                 triangle_count = 2 + 12 * len(game.wall_boxes)
+                follow_map_image = None
+                follow_map_depth = None
+                follow_map_target = None
+                finish_warning_active = False
                 status_message = f"Level completed! Now on level {game.level}"
                 status_remaining = 3.0
                 scene_dirty = True
 
             elif finish_result == "incomplete":
-                player_position = create_player_position()
-                jump_controller.reset()
-                status_message = f"Collect the remaining {game.remaining_apples} apples first!"
-                status_remaining = 2.5
+                # The finish marker is not a trap: touching it early leaves
+                # the worm exactly where it is.  Show the reminder only once
+                # until the worm leaves the finish area.
+                if not finish_warning_active:
+                    status_message = (
+                        f"Collect the remaining {game.remaining_apples} apples "
+                        "to unlock the finish!"
+                    )
+                    status_remaining = 2.5
+                finish_warning_active = True
+            else:
+                finish_warning_active = False
 
         # -------------------------------------------------
         # M11: 3D SPARK TRAIL, PARTICLE PHYSICS AND CLEANUP
@@ -654,66 +739,136 @@ def main():
             status_message = ""
 
         # -------------------------------------------------
-        # CAMERA POSITION
+        # CAMERA POSITION AND FRAME RENDERING
         # -------------------------------------------------
-        camera_eye = calculate_camera_position(
-            camera_target,
-            yaw,
-            camera_distance,
-            camera_height,
-        )
+        if top_down_mode:
+            # Render the whole overhead garden only when entering the mode
+            # or when the maze changes.  Each frame then scrolls a viewport
+            # around the player instead of re-rasterizing the static world.
+            if follow_map_image is None or follow_map_depth is None:
+                render_start = time.perf_counter()
+                (
+                    follow_map_image,
+                    follow_map_depth,
+                    follow_map_target,
+                ) = build_follow_map(game.maze, FOLLOW_PIXELS_PER_UNIT)
+                cached_render_ms = (time.perf_counter() - render_start) * 1000.0
 
-        # -------------------------------------------------
-        # RENDER STATIC MAZE ONLY WHEN CAMERA/LEVEL/SIZE CHANGES
-        # -------------------------------------------------
-        if scene_dirty or cached_image is None:
-            render_start = time.perf_counter()
+            view_width = min(RENDER_WIDTH, follow_map_image.shape[1])
+            view_height = min(RENDER_HEIGHT, follow_map_image.shape[0])
+            (
+                view_image,
+                view_depth,
+                active_target,
+                _crop_origin,
+            ) = crop_follow_view(
+                follow_map_image,
+                follow_map_depth,
+                follow_map_target,
+                player_position,
+                view_width,
+                view_height,
+                FOLLOW_PIXELS_PER_UNIT,
+            )
+            active_eye = active_target + np.array(
+                [0.0, FOLLOW_CAMERA_HEIGHT, 0.0], dtype=float
+            )
+            frame_image = view_image.copy()
+            frame_depth = view_depth.copy()
+            render_game_objects(
+                frame_image,
+                frame_depth,
+                game,
+                player_position,
+                player_heading,
+                active_eye,
+                active_target,
+                FOLLOW_PIXELS_PER_UNIT,
+                projection="orthographic",
+                ortho_scale=FOLLOW_PIXELS_PER_UNIT,
+            )
+            frame_surface = pygame.image.frombuffer(
+                np.ascontiguousarray(frame_image).tobytes(),
+                (view_width, view_height),
+                "RGB",
+            ).copy()
+            draw_particles_3d(
+                frame_surface,
+                particle_system,
+                active_eye,
+                active_target,
+                "orthographic",
+                frame_depth,
+                ortho_scale_override=FOLLOW_PIXELS_PER_UNIT,
+            )
+            cached_eye = active_eye.copy()
+            camera_target = active_target.copy()
+            cached_frame_width = view_width
+            cached_frame_height = view_height
+            active_projection = "orthographic"
+            active_triangle_count = 2 + 12 * len(game.wall_boxes)
+        else:
+            camera_target = np.array(
+                [cols / 2.0, 0.0, rows / 2.0], dtype=float
+            )
+            camera_eye = calculate_camera_position(
+                camera_target,
+                yaw,
+                camera_distance,
+                camera_height,
+            )
+
+            # Render static maze only when camera/level/size changes.
+            if scene_dirty or cached_image is None:
+                render_start = time.perf_counter()
+                focal_length, ortho_scale = active_projection_scales()
+                cached_image, cached_depth = render_maze(
+                    game.maze,
+                    width=RENDER_WIDTH,
+                    height=RENDER_HEIGHT,
+                    camera_position=camera_eye,
+                    target=camera_target,
+                    focal_length=focal_length,
+                    projection=projection,
+                    ortho_scale=ortho_scale,
+                )
+                cached_render_ms = (time.perf_counter() - render_start) * 1000.0
+                cached_image = np.ascontiguousarray(cached_image, dtype=np.uint8)
+                cached_eye = camera_eye.copy()
+                scene_dirty = False
+
+            frame_image = cached_image.copy()
+            frame_depth = cached_depth.copy()
             focal_length, ortho_scale = active_projection_scales()
-            cached_image, cached_depth = render_maze(
-                game.maze,
-                width=RENDER_WIDTH,
-                height=RENDER_HEIGHT,
-                camera_position=camera_eye,
-                target=camera_target,
-                focal_length=focal_length,
+            render_game_objects(
+                frame_image,
+                frame_depth,
+                game,
+                player_position,
+                player_heading,
+                cached_eye,
+                camera_target,
+                focal_length,
                 projection=projection,
                 ortho_scale=ortho_scale,
             )
-            cached_render_ms = (time.perf_counter() - render_start) * 1000.0
-            cached_image = np.ascontiguousarray(cached_image, dtype=np.uint8)
-            cached_eye = camera_eye.copy()
-            scene_dirty = False
-
-        # Copy the cached opaque world and render live 3D meshes with the
-        # same Z-buffer. Dynamic geometry therefore occludes correctly.
-        frame_image = cached_image.copy()
-        frame_depth = cached_depth.copy()
-        focal_length, ortho_scale = active_projection_scales()
-        render_game_objects(
-            frame_image,
-            frame_depth,
-            game,
-            player_position,
-            player_heading,
-            cached_eye,
-            camera_target,
-            focal_length,
-            projection=projection,
-            ortho_scale=ortho_scale,
-        )
-        frame_surface = pygame.image.frombuffer(
-            np.ascontiguousarray(frame_image).tobytes(),
-            (RENDER_WIDTH, RENDER_HEIGHT),
-            "RGB",
-        ).copy()
-        draw_particles_3d(
-            frame_surface,
-            particle_system,
-            cached_eye,
-            camera_target,
-            projection,
-            frame_depth,
-        )
+            frame_surface = pygame.image.frombuffer(
+                np.ascontiguousarray(frame_image).tobytes(),
+                (RENDER_WIDTH, RENDER_HEIGHT),
+                "RGB",
+            ).copy()
+            draw_particles_3d(
+                frame_surface,
+                particle_system,
+                cached_eye,
+                camera_target,
+                projection,
+                frame_depth,
+            )
+            cached_frame_width = RENDER_WIDTH
+            cached_frame_height = RENDER_HEIGHT
+            active_projection = projection
+            active_triangle_count = triangle_count
 
         cached_viewport = present_frame(screen, frame_surface)
         draw_hud(
@@ -721,13 +876,14 @@ def main():
             font,
             small_font,
             game,
-            projection,
+            active_projection,
             cached_render_ms,
             player_position,
             status_message,
             quality_mode,
-            triangle_count,
+            active_triangle_count,
             clock.get_fps(),
+            camera_mode=("FOLLOW" if top_down_mode else "GARDEN"),
         )
         pygame.display.flip()
 

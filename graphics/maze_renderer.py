@@ -153,13 +153,13 @@ def box_vertices(center, size):
     return transform_mesh(_UNIT_CUBE, model_matrix)
 
 
-def draw_wall_box(image, depth_buffer, wall, stone_texture, moss_texture,
+def draw_wall_box(image, depth_buffer, wall, stone_texture,
                   camera_position, basis, focal_length,
                   projection="perspective", ortho_scale=45.0):
     """Render visible wall faces; back-face culling avoids hidden work."""
     vertices = box_vertices(wall["center"], wall["size"])
 
-    for face_index, face in enumerate(BOX_FACES):
+    for face in BOX_FACES:
         quad = [vertices[index] for index in face]
         normal = calculate_face_normal(quad[0], quad[1], quad[2])
         face_center = np.mean(quad, axis=0)
@@ -168,11 +168,10 @@ def draw_wall_box(image, depth_buffer, wall, stone_texture, moss_texture,
         if np.dot(normal, np.asarray(camera_position) - face_center) <= 0.0:
             continue
 
-        # The upward-facing wall cap is carpeted with moss; the vertical
-        # faces keep their enchanted stone-brick texture.
-        face_texture = moss_texture if face_index == 4 else stone_texture
+        # Use the contrasting stone texture on every face.  A moss cap
+        # blended visually into the grass and made wall boundaries unclear.
         draw_textured_quad(
-            image, depth_buffer, quad, face_texture,
+            image, depth_buffer, quad, stone_texture,
             camera_position, basis, focal_length,
             projection=projection, ortho_scale=ortho_scale,
         )
@@ -234,7 +233,6 @@ def render_maze(maze, width=1000, height=700, camera_position=None,
     # Cached texture arrays are shared across renders; files are not reopened.
     grass_texture = load_texture("grass.png")
     stone_texture = load_texture("stone.png")
-    moss_texture = load_texture("moss.png")
 
     # The lawn extends well beyond the walls to create a real garden setting.
     # The decorative props are placed in this outer ring, never in the maze.
@@ -267,7 +265,7 @@ def render_maze(maze, width=1000, height=700, camera_position=None,
 
     for wall in maze_to_wall_boxes(maze):
         draw_wall_box(
-            image, depth_buffer, wall, stone_texture, moss_texture,
+            image, depth_buffer, wall, stone_texture,
             camera_position, basis, focal_length,
             projection=projection, ortho_scale=ortho_scale,
         )

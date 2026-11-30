@@ -1,6 +1,6 @@
 # Worm's Garden Adventure 3D
 
-A Python/Pygame 3D labyrinth game developed for the Computer Graphics Programming course. The current presentation uses a whimsical fairytale-garden style: twilight sky, lush meadow floor, moss-capped stone walls, low-poly trees, bushes, wildflowers, mushrooms, rocks, and crystals. The project keeps the original 2D game in `Start2Dto3D.py` as the preserved source/reference implementation and builds the 3D version in separate modules.
+A Python/Pygame 3D labyrinth game developed for the Computer Graphics Programming course. The current presentation uses a whimsical fairytale-garden style: twilight sky, lush meadow floor, contrasting stone walls, low-poly trees, bushes, wildflowers, mushrooms, rocks, and crystals. The project keeps the original 2D game in `Start2Dto3D.py` as the preserved source/reference implementation and builds the 3D version in separate modules.
 
 ## Run the game
 
@@ -20,14 +20,16 @@ Run commands from the project root (the folder containing `maze_preview.py`). Te
 
 | Key | Action |
 |---|---|
-| `W`, `A`, `S`, `D` or arrow keys | Move relative to the camera view (Up = toward the top of the screen) |
+| `W`, `A`, `S`, `D` or arrow keys | Move relative to the active camera view |
+| `T` | Teleport to a random safe, distant cell inside the maze |
+| `V` | Toggle the top-down follow camera and the original orbit camera |
 | `SPACE` | Jump |
 | `F` | Launch a firework from the worm |
 | Left mouse click | Launch a firework at the clicked ground position |
-| `P` | Switch between perspective and orthographic projection |
-| `Q` / `E` | Orbit the camera left / right |
-| `PAGE UP` / `PAGE DOWN` | Raise / lower the camera |
-| Mouse wheel | Zoom in / out |
+| `P` | Switch projection (original garden view) |
+| `Q` / `E` | Orbit the camera left / right (garden view) |
+| `PAGE UP` / `PAGE DOWN` | Raise / lower the camera (garden view) |
+| Mouse wheel | Zoom in / out (garden view) |
 | `C` | Reset the camera |
 | `R` | Restart the game and reset score |
 | `1` / `2` / `3` / `4` | FAST / BALANCED / HIGH / NATIVE quality |
@@ -36,13 +38,13 @@ Run commands from the project root (the folder containing `maze_preview.py`). Te
 
 ## Game rules
 
-Collect all four apples (three silver apples worth 50 points each and one gold apple worth 100 points), then reach the finish. Water hazards and birds return the worm to the start when a collision occurs. Jumping can clear water hazards. The maze and its game objects are regenerated on each completed level; score carries forward between levels. Restart resets the score and level.
+Collect all four apples (three silver apples worth 50 points each and one gold apple worth 100 points), then reach the finish. Touching the finish before collecting all apples no longer moves the worm; it simply displays a reminder. Water hazards and birds return the worm to the start when a collision occurs. Jumping can clear water hazards. Press `T` to teleport to a random safe cell away from the current position, water, uncollected apples, and nearby birds. Press `V` to switch to a scrolling top-down follow view; press it again to restore the orbit camera. The overhead view is world-aligned and uses a cached full-maze render to remain responsive. Its viewport follows the worm and keeps the character centered where the outer garden margin allows. Camera orbit/height/zoom controls apply to the original garden view; use `V` to switch back before using them. The maze and its game objects are regenerated on each completed level; score carries forward between levels. Restart resets the score and level.
 
 ## Project structure
 
 - `config.py`: maze and world dimensions, movement, jumping, and hazard constants.
 - `world/`: maze generation and conversion of maze walls into 3D boxes.
-- `graphics/`: vectors, model transforms, meshes, camera/projection, rasterization, lighting, procedural textures, 3D gameplay objects, and the fairytale landscape.
+- `graphics/`: vectors, model transforms, meshes, camera/projection, rasterization, lighting, procedural textures, 3D gameplay objects, the fairytale landscape, and the cached top-down follow-camera renderer.
 - `physics/`: horizontal movement, wall collision, jumping, and hazard collisions.
 - `game/`: game state, collectibles, birds, hazards, and level progression.
 - `maze_preview.py`: interactive Pygame game loop, camera controls, HUD, and particle effects.
@@ -73,4 +75,4 @@ The benchmark writes measurements to `m11_performance.csv` in the current folder
 
 ## Assets and submission evidence
 
-The grass, stone, and moss textures are generated procedurally by `graphics/textures.py`. Trees, bushes, flowers, mushrooms, rocks, and crystals are also procedural low-polygon meshes. No external model or image assets are needed. The spawn-side perimeter wall is closed to keep the worm inside the labyrinth; the finish-side exit remains open. Course submission evidence (report, screenshots, and a recorded demonstration) is separate from this source-code folder and should be captured from the final run on the target machine.
+The grass and stone textures are generated procedurally by `graphics/textures.py`. Trees, bushes, flowers, mushrooms, rocks, and crystals are also procedural low-polygon meshes. No external model or image assets are needed. The spawn-side perimeter wall is closed to keep the worm inside the labyrinth; the finish-side exit remains open. Course submission evidence (report, screenshots, and a recorded demonstration) is separate from this source-code folder and should be captured from the final run on the target machine.

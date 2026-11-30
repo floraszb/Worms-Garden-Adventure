@@ -207,11 +207,13 @@ def render_game_objects(image, depth_buffer, game, player_position,
     else:
         horizontal /= length
 
+    # A teal-to-lime gradient keeps the worm distinct from the grassy floor,
+    # especially in the overhead follow-camera mode.
     worm_segments = [
-        (0.14, (47, 145, 67)),
-        (0.15, (61, 169, 76)),
-        (0.16, (78, 190, 83)),
-        (0.19, (113, 218, 104)),
+        (0.14, (38, 133, 111)),
+        (0.15, (54, 166, 119)),
+        (0.16, (91, 199, 128)),
+        (0.19, (164, 232, 112)),
     ]
     head_position = np.asarray(player_position, dtype=float).copy()
     for index, (radius, color) in enumerate(worm_segments):

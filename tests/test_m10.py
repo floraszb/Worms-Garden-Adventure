@@ -125,6 +125,43 @@ class TestLevelGeneration(unittest.TestCase):
             [bird.cell for bird in another.birds]
         )
 
+    def test_random_teleport_destination_is_inside_a_safe_cell(self):
+        from config import PLAYER_RADIUS_3D
+        from game.state import ENEMY_RADIUS_3D
+        from physics.movement import circle_hits_wall
+
+        current = cell_center_3d(2, 2, height=PLAYER_START_HEIGHT)
+        destination = self.game.random_safe_teleport_position(current)
+        cell = (int(destination[0]), int(destination[2]))
+
+        self.assertNotIn(cell, (START_CELL, FINISH_CELL))
+        self.assertNotIn(cell, self.game.water_cells)
+        self.assertFalse(circle_hits_wall(
+            destination, PLAYER_RADIUS_3D, self.game.wall_boxes
+        ))
+        self.assertGreaterEqual(
+            np.linalg.norm(destination[[0, 2]] - current[[0, 2]]), 1.0
+        )
+        for apple in self.game.apples:
+            if not apple.collected:
+                self.assertNotEqual(cell, apple.cell)
+        for bird in self.game.birds:
+            distance = np.linalg.norm(
+                destination[[0, 2]] - bird.position[[0, 2]]
+            )
+            self.assertGreater(
+                distance, PLAYER_RADIUS_3D + ENEMY_RADIUS_3D + 0.20
+            )
+
+    def test_random_teleport_is_reproducible_for_equal_seeds(self):
+        first = GameSession(seed=812)
+        second = GameSession(seed=812)
+        current = cell_center_3d(2, 2, height=PLAYER_START_HEIGHT)
+        np.testing.assert_allclose(
+            first.random_safe_teleport_position(current),
+            second.random_safe_teleport_position(current),
+        )
+
 
 class TestBirdMovement(unittest.TestCase):
 

@@ -570,6 +570,65 @@ class GameSession:
         return newly_collected
 
     # ======================================
+    # RANDOM TELEPORT
+    # ======================================
+
+    def random_safe_teleport_position(self, current_position):
+        """Choose a distant, unoccupied cell center for the teleport key.
+
+        The destination is always inside the maze, outside water hazards,
+        away from live apples and current bird positions, and at least three
+        cells from the worm where a safe option is available.
+        """
+        current_position = np.asarray(current_position, dtype=float)
+        current_cell = (int(current_position[0]), int(current_position[2]))
+        blocked_cells = set(self.water_cells)
+        blocked_cells.update(
+            apple.cell for apple in self.apples if not apple.collected
+        )
+        blocked_cells.update((START_CELL, FINISH_CELL, current_cell))
+
+        bird_positions = [
+            np.asarray(bird.position, dtype=float)
+            for bird in self.birds
+        ]
+        bird_clearance = PLAYER_RADIUS_3D + ENEMY_RADIUS_3D + 0.20
+
+        candidates = []
+        distant_candidates = []
+        for row in range(ROWS):
+            for col in range(COLS):
+                cell = (col, row)
+                if cell in blocked_cells:
+                    continue
+
+                destination = cell_center_3d(
+                    col, row, height=PLAYER_START_HEIGHT
+                )
+                distance_from_player = float(
+                    np.linalg.norm(destination[[0, 2]] - current_position[[0, 2]])
+                )
+                if distance_from_player < 1.0:
+                    continue
+
+                if any(
+                    np.linalg.norm(destination[[0, 2]] - bird[[0, 2]])
+                    < bird_clearance
+                    for bird in bird_positions
+                ):
+                    continue
+
+                candidates.append(destination)
+                if distance_from_player >= 3.0:
+                    distant_candidates.append(destination)
+
+        safe_options = distant_candidates or candidates
+        if not safe_options:
+            raise RuntimeError("No safe teleport destination is available.")
+
+        return self.rng.choice(safe_options).copy()
+
+    # ======================================
     # FINISH AND LEVEL PROGRESSION
     # ======================================
 

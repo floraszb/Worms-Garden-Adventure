@@ -30,6 +30,17 @@ def camera_basis(eye, target, world_up=None):
     world_up = normalize(world_up)
 
     forward = normalize(target - eye)
+
+    # A true overhead camera points almost parallel to the usual world-up
+    # axis.  In that case the cross product would be zero (or numerically
+    # unstable), so use world +Z as the screen-up reference.  This makes an
+    # overhead view align with the game's yaw=0 movement basis: +X is right
+    # and +Z is toward the top of the screen.
+    if abs(float(np.dot(world_up, forward))) > 0.999:
+        world_up = np.array([0.0, 0.0, 1.0], dtype=float)
+        if abs(float(np.dot(world_up, forward))) > 0.999:
+            world_up = np.array([1.0, 0.0, 0.0], dtype=float)
+
     right = normalize(np.cross(world_up, forward))
     up = normalize(np.cross(forward, right))
 
