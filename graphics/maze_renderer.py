@@ -248,7 +248,10 @@ def render_maze(maze, width=1000, height=700, camera_position=None,
         np.array([right, 0.0, near]),
     ]
     ground_uv = [
-        (left, near), (left, far), (right, far), (right, near),
+        (left * 0.32, near * 0.32),
+        (left * 0.32, far * 0.32),
+        (right * 0.32, far * 0.32),
+        (right * 0.32, near * 0.32),
     ]
     draw_textured_quad(
         image, depth_buffer, ground, grass_texture,

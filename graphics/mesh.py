@@ -217,3 +217,46 @@ def create_disc(segments=8):
     edges = [(index + 1, (index + 1) % segments + 1) for index in range(segments)]
     edges.extend((0, index + 1) for index in range(segments))
     return Mesh(vertices, triangles, edges)
+
+
+def create_star_mesh(points=5, outer_radius=1.0, inner_radius=0.45, thickness=0.12):
+    """Create a low-poly, double-sided 3D star-shaped mesh.
+
+    The star silhouette is a real world-space mesh, not a camera-facing
+    billboard. Two shallow pyramidal faces give it a little 3D volume.
+    """
+    if points < 3:
+        raise ValueError("A star needs at least 3 points.")
+    if outer_radius <= 0 or inner_radius <= 0 or thickness <= 0:
+        raise ValueError("Star dimensions must be positive.")
+    if inner_radius >= outer_radius:
+        raise ValueError("Inner radius must be smaller than outer radius.")
+
+    outline = []
+    for index in range(points * 2):
+        angle = np.pi / 2.0 + index * np.pi / points
+        radius = outer_radius if index % 2 == 0 else inner_radius
+        outline.append([
+            float(np.cos(angle) * radius),
+            float(np.sin(angle) * radius),
+            0.0,
+        ])
+
+    front_apex = len(outline)
+    back_apex = front_apex + 1
+    vertices = outline + [
+        [0.0, 0.0, float(thickness)],
+        [0.0, 0.0, -float(thickness)],
+    ]
+
+    triangles = []
+    for index in range(len(outline)):
+        following = (index + 1) % len(outline)
+        triangles.append((front_apex, index, following))
+        triangles.append((back_apex, following, index))
+
+    edges = [
+        (index, (index + 1) % len(outline))
+        for index in range(len(outline))
+    ]
+    return Mesh(vertices, triangles, edges)

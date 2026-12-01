@@ -1,0 +1,5 @@
+mode,window_width,window_height,framebuffer_width,framebuffer_height,pixels,triangles,samples,average_render_ms,median_render_ms,maze_seed
+FAST,1100,800,412,300,123600,4598,10,1707.07,1697.18,42
+BALANCED,1100,800,578,420,242760,4598,10,2142.38,2102.06,42
+HIGH,1100,800,962,700,673400,4598,10,2095.02,2049.98,42
+NATIVE,1100,800,1100,800,880000,4598,10,2277.68,2274.91,42

@@ -36,6 +36,10 @@ Run commands from the project root (the folder containing `maze_preview.py`). Te
 | `F5` | Cycle quality modes |
 | `ESC` | Exit |
 
+## Visual quality
+
+The game uses a stylized, low-poly fairytale art direction rather than photorealistic assets. The latest visual pass increases the internal framebuffer resolution, uses denser rounded meshes for the worm and scenery, applies bilinear filtering to repeating textures, and uses softer, less noisy grass and larger stone blocks. The default quality is **BALANCED** (480 framebuffer pixels high). Use `1` for FAST (360 px), `3` for HIGH (640 px), or `4` for NATIVE (the current window resolution). `2` selects BALANCED. Higher modes render more pixels and can reduce frame rate because the renderer is CPU-based; the static garden is cached, but moving objects are rendered each frame.
+
 ## Game rules
 
 Collect all four apples (three silver apples worth 50 points each and one gold apple worth 100 points), then reach the finish. Touching the finish before collecting all apples no longer moves the worm; it simply displays a reminder. Water hazards and birds return the worm to the start when a collision occurs. Jumping can clear water hazards. Press `T` to teleport to a random safe cell away from the current position, water, uncollected apples, and nearby birds. Press `V` to switch to a scrolling top-down follow view; press it again to restore the orbit camera. The overhead view is world-aligned and uses a cached full-maze render to remain responsive. Its viewport follows the worm and keeps the character centered where the outer garden margin allows. Camera orbit/height/zoom controls apply to the original garden view; use `V` to switch back before using them. The maze and its game objects are regenerated on each completed level; score carries forward between levels. Restart resets the score and level.
@@ -76,3 +80,17 @@ The benchmark writes measurements to `m11_performance.csv` in the current folder
 ## Assets and submission evidence
 
 The grass and stone textures are generated procedurally by `graphics/textures.py`. Trees, bushes, flowers, mushrooms, rocks, and crystals are also procedural low-polygon meshes. No external model or image assets are needed. The spawn-side perimeter wall is closed to keep the worm inside the labyrinth; the finish-side exit remains open. Course submission evidence (report, screenshots, and a recorded demonstration) is separate from this source-code folder and should be captured from the final run on the target machine.
+
+
+## Frame rate and 3D geometry
+
+The game loop targets up to 120 FPS (`TARGET_FPS` in `maze_preview.py`). This is a frame-rate cap, not a guarantee: actual performance depends on CPU load, selected render quality, and display refresh rate. Use FAST or BALANCED if the software renderer cannot maintain the desired frame rate. Gameplay objects and landscape props are rendered as 3D triangle meshes with depth buffering; they are not billboard/impostor sprites. The small circles used for particle effects and the 2D HUD are screen-space effects/UI, not substitutes for 3D game objects.
+
+## Recent polish and performance updates
+
+- The three standard apples are now red; the special apple remains gold.
+- Five tiny, animated star-shaped 3D meshes orbit the gold apple. They are depth-tested world geometry, not billboard sprites.
+- Reaching the finish after collecting all four apples now pauses the completed level and shows a congratulations screen. Click **NEXT LEVEL**, or press **Enter** / **Space**, to generate the next maze. The total score is preserved. The finished 3D frame is cached behind this screen instead of being rasterized repeatedly.
+- Dynamic objects use lighter low-polygon spheres, small 3D cube meshes for tiny stems/leaves/wings, and a streamlined per-object transform path. This reduces CPU-side triangle and array work without replacing real 3D models with impostors.
+- The game loop remains capped at 120 FPS. Actual FPS depends on your laptop, selected quality mode, and the amount of visible geometry; use **1 (FAST)** for the smoothest performance or **2 (BALANCED)** for a sharper image.
+

@@ -15,10 +15,10 @@ from graphics.scene_renderer import draw_mesh
 
 # Small reusable meshes.  Merging the components keeps the scenery draw-call
 # count modest for the CPU rasterizer.
-_SPHERE = create_uv_sphere(slices=7, stacks=4)
+_SPHERE = create_uv_sphere(slices=10, stacks=6)
 
 
-def _cone_mesh(sides=7):
+def _cone_mesh(sides=10):
     """Create an outward-facing cone, centered on its vertical axis."""
     vertices = []
     for index in range(sides):
@@ -43,7 +43,7 @@ def _cone_mesh(sides=7):
     return Mesh(vertices, triangles, sorted(edges))
 
 
-def _cylinder_mesh(sides=7):
+def _cylinder_mesh(sides=10):
     """Create a centered, outward-facing low-poly cylinder."""
     vertices = []
     for y in (-0.5, 0.5):
@@ -93,8 +93,8 @@ def _merge_meshes(parts):
     return Mesh(vertices, triangles, sorted(edges))
 
 
-_CONE = _cone_mesh(7)
-_CYLINDER = _cylinder_mesh(7)
+_CONE = _cone_mesh(10)
+_CYLINDER = _cylinder_mesh(10)
 
 # Tree crowns: a broad lower tier and a smaller upper tier, merged into one mesh.
 _FIR_CROWN = _merge_meshes([
@@ -185,12 +185,12 @@ def generate_landscape_layout(cols, rows, seed=20261130):
     props = []
 
     specifications = (
-        ("tree", 8, 1.70, 3.8),
-        ("bush", 8, 1.35, 2.75),
-        ("flower", 8, 1.25, 2.45),
-        ("mushroom", 4, 1.45, 2.8),
+        ("tree", 12, 1.70, 4.0),
+        ("bush", 12, 1.35, 2.9),
+        ("flower", 16, 1.25, 2.55),
+        ("mushroom", 8, 1.45, 2.9),
         ("crystal", 4, 2.0, 3.5),
-        ("rock", 4, 1.35, 2.7),
+        ("rock", 8, 1.35, 2.8),
     )
 
     for kind, total, near, far in specifications:
@@ -253,7 +253,7 @@ def render_landscape(image, depth_buffer, cols, rows, camera_position, target,
             continue
 
         if kind == "tree":
-            crown_mesh = _FIR_CROWN if prop["variant"] % 2 == 0 else _BROAD_CROWN
+            crown_mesh = _FIR_CROWN if prop["variant"] == 0 else _BROAD_CROWN
             crown_color = TREE_CROWN_COLORS[prop["variant"]]
             draw_mesh(
                 image, depth_buffer, _CYLINDER,

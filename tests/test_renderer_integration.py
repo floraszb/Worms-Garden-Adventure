@@ -5,7 +5,7 @@ import numpy as np
 from game.state import GameSession
 from graphics.camera import camera_basis
 from graphics.maze_renderer import render_maze
-from graphics.mesh import create_disc, create_uv_sphere
+from graphics.mesh import create_disc, create_star_mesh, create_uv_sphere
 from graphics.scene_renderer import render_game_objects
 from physics.movement import create_player_position
 
@@ -84,6 +84,12 @@ class TestRendererIntegration(unittest.TestCase):
             self.assertGreater(float(np.dot(normal, center)), 0.0)
 
 
+    def test_star_mesh_is_three_dimensional_and_has_twenty_triangles(self):
+        star = create_star_mesh(points=5)
+        self.assertEqual(len(star.triangles), 20)
+        self.assertTrue(np.any(star.vertices[:, 2] > 0.0))
+        self.assertTrue(np.any(star.vertices[:, 2] < 0.0))
+
     def test_water_disc_faces_point_upward(self):
         disc = create_disc(segments=8)
         for normal in disc.face_normals:
@@ -107,6 +113,21 @@ class TestRendererIntegration(unittest.TestCase):
         )
         self.assertTrue(np.any(image != 0))
         self.assertTrue(np.isfinite(depth).any())
+
+    def test_regular_apples_render_with_a_red_color(self):
+        image = np.zeros((120, 160, 3), dtype=np.uint8)
+        depth = np.full((120, 160), np.inf, dtype=float)
+        render_game_objects(
+            image, depth, self.game, create_player_position(),
+            np.array([1.0, 0.0, 0.0]), self.eye, self.target,
+            focal_length=145.0, projection="perspective", ortho_scale=5.2,
+        )
+        red_pixels = (
+            (image[:, :, 0] > 100)
+            & (image[:, :, 1] < 110)
+            & (image[:, :, 2] < 150)
+        )
+        self.assertGreater(int(np.count_nonzero(red_pixels)), 0)
 
     def test_invalid_projection_is_rejected(self):
         image = np.zeros((20, 20, 3), dtype=np.uint8)

@@ -17,6 +17,7 @@ from graphics.render_quality import (
 )
 from graphics.particles import ParticleSystem3D, SPARK_INTERVAL
 from config import CELL
+
 from game.state import GameSession
 from physics.movement import (
     create_player_position,
@@ -24,6 +25,10 @@ from physics.movement import (
     move_player,
 )
 from physics.jumping import JumpController
+
+
+# Maximum frame rate; actual FPS depends on rendering load and display refresh.
+TARGET_FPS = 120
 
 
 # =========================================================
@@ -35,13 +40,12 @@ WINDOW_HEIGHT = 800
 
 # Default software-renderer framebuffer. Higher quality presets increase
 # the sampling resolution while projection scales preserve the same framing.
-RENDER_WIDTH = 413
-RENDER_HEIGHT = 300
+RENDER_WIDTH = 660
+RENDER_HEIGHT = 480
 
-# M11 quality modes. Heights are intentionally selectable because
-# renderer cost grows with pixel count. FAST also offers a practical
-# default for this CPU software renderer.
-DEFAULT_QUALITY = "FAST"
+# Quality modes trade CPU rendering cost for smoother edges and finer detail.
+# BALANCED is the default; FAST is available for lower-powered systems.
+DEFAULT_QUALITY = "BALANCED"
 
 NEAR_PLANE = 0.1
 
@@ -410,6 +414,89 @@ def draw_hud(
 
 
 # =========================================================
+# LEVEL-COMPLETE SCREEN
+# =========================================================
+
+def next_level_button_rect(window_size):
+    """Return the clickable Next Level button rectangle for this window."""
+    window_width, window_height = window_size
+    panel_height = min(390, window_height - 32)
+    panel_top = (window_height - panel_height) // 2
+    button_width = min(300, max(180, window_width - 72))
+    button_height = 58
+    return pygame.Rect(
+        (window_width - button_width) // 2,
+        panel_top + panel_height - 80,
+        button_width,
+        button_height,
+    )
+
+
+def draw_level_complete_overlay(screen, level_number, score, title_font, body_font, button_font):
+    """Draw a celebratory pause screen and return its Next Level button."""
+    window_width, window_height = screen.get_size()
+    shade = pygame.Surface((window_width, window_height), pygame.SRCALPHA)
+    shade.fill((9, 20, 25, 190))
+    screen.blit(shade, (0, 0))
+
+    panel_width = min(620, window_width - 32)
+    panel_height = min(390, window_height - 32)
+    panel_rect = pygame.Rect(
+        (window_width - panel_width) // 2,
+        (window_height - panel_height) // 2,
+        panel_width,
+        panel_height,
+    )
+    panel = pygame.Surface((panel_width, panel_height), pygame.SRCALPHA)
+    pygame.draw.rect(panel, (29, 57, 55, 246), panel.get_rect(), border_radius=26)
+    screen.blit(panel, panel_rect.topleft)
+    pygame.draw.rect(screen, (208, 190, 133), panel_rect, width=3, border_radius=26)
+
+    title = title_font.render("LEVEL COMPLETE!", True, (255, 225, 148))
+    title_rect = title.get_rect(
+        center=(window_width // 2, panel_rect.y + int(panel_height * 0.21))
+    )
+    screen.blit(title, title_rect)
+
+    subtitle = body_font.render(
+        f"Wonderful work! You finished Level {level_number}.",
+        True,
+        (245, 244, 224),
+    )
+    subtitle_rect = subtitle.get_rect(
+        center=(window_width // 2, panel_rect.y + int(panel_height * 0.39))
+    )
+    screen.blit(subtitle, subtitle_rect)
+
+    score_line = body_font.render(
+        f"Your adventure score: {score}",
+        True,
+        (190, 230, 190),
+    )
+    score_rect = score_line.get_rect(
+        center=(window_width // 2, panel_rect.y + int(panel_height * 0.52))
+    )
+    screen.blit(score_line, score_rect)
+
+    # Small decorative stars belong to the 2D interface, not the 3D world.
+    if panel_height >= 280:
+        star_y = panel_rect.y + int(panel_height * 0.65)
+        for offset in (-76, 0, 76):
+            center = (window_width // 2 + offset, star_y)
+            pygame.draw.circle(screen, (255, 218, 112), center, 5)
+            pygame.draw.circle(screen, (255, 245, 201), center, 2)
+
+    button_rect = next_level_button_rect((window_width, window_height))
+    mouse_over = button_rect.collidepoint(pygame.mouse.get_pos())
+    button_color = (116, 174, 123) if mouse_over else (83, 145, 105)
+    pygame.draw.rect(screen, button_color, button_rect, border_radius=17)
+    pygame.draw.rect(screen, (230, 220, 174), button_rect, width=2, border_radius=17)
+    button_text = button_font.render("NEXT LEVEL  →", True, (255, 250, 231))
+    screen.blit(button_text, button_text.get_rect(center=button_rect.center))
+    return button_rect
+
+
+# =========================================================
 # MAIN GAME PREVIEW
 # =========================================================
 
@@ -427,6 +514,9 @@ def main():
     clock = pygame.time.Clock()
     font = pygame.font.SysFont("segoeui", 18, bold=True)
     small_font = pygame.font.SysFont("segoeui", 12)
+    complete_title_font = pygame.font.SysFont("segoeui", 38, bold=True)
+    complete_body_font = pygame.font.SysFont("segoeui", 21)
+    complete_button_font = pygame.font.SysFont("segoeui", 19, bold=True)
 
     # M8-M10 game state.
     game = GameSession(seed=42)
@@ -478,6 +568,7 @@ def main():
     cached_viewport = None
     cached_frame_width = RENDER_WIDTH
     cached_frame_height = RENDER_HEIGHT
+    frozen_background = None
 
     # Approximate submitted-triangle count for this renderer:
     # 2 floor triangles plus 12 triangles per opaque wall box.
@@ -487,8 +578,40 @@ def main():
     status_remaining = 4.0
     quality_index = QUALITY_ORDER.index(quality_mode)
 
+    def start_next_level():
+        nonlocal player_position, player_heading, spark_timer
+        nonlocal triangle_count, follow_map_image, follow_map_depth
+        nonlocal follow_map_target, finish_warning_active, status_message
+        nonlocal status_remaining, scene_dirty, cached_image, cached_depth
+        nonlocal cached_render_ms, cached_viewport, cached_frame_width
+        nonlocal cached_frame_height, frozen_background
+
+        if not game.advance_to_next_level():
+            return
+
+        player_position = create_player_position()
+        player_heading = np.array([1.0, 0.0, 0.0])
+        jump_controller.reset()
+        particle_system.clear()
+        spark_timer = 0.0
+        triangle_count = 2 + 12 * len(game.wall_boxes)
+        follow_map_image = None
+        follow_map_depth = None
+        follow_map_target = None
+        finish_warning_active = False
+        cached_image = None
+        cached_depth = None
+        cached_render_ms = 0.0
+        cached_viewport = None
+        cached_frame_width = RENDER_WIDTH
+        cached_frame_height = RENDER_HEIGHT
+        frozen_background = None
+        scene_dirty = True
+        status_message = f"Level {game.level} begins — collect all 4 apples!"
+        status_remaining = 3.0
+
     while running:
-        dt = min(clock.tick(60) / 1000.0, 0.1)
+        dt = min(clock.tick(TARGET_FPS) / 1000.0, 0.1)
 
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
@@ -508,6 +631,20 @@ def main():
                 )
                 scene_dirty = True
                 cached_viewport = None
+                frozen_background = None
+
+            elif game.level_completed:
+                # While the level-end screen is visible, gameplay inputs are
+                # paused. Enter/Space or the on-screen button continues.
+                if event.type == pygame.KEYDOWN:
+                    if event.key == pygame.K_ESCAPE:
+                        running = False
+                    elif event.key in (pygame.K_RETURN, pygame.K_KP_ENTER, pygame.K_SPACE):
+                        start_next_level()
+                elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                    button_rect = next_level_button_rect(screen.get_size())
+                    if button_rect.collidepoint(event.pos):
+                        start_next_level()
 
             elif event.type == pygame.KEYDOWN:
                 if event.key == pygame.K_ESCAPE:
@@ -642,12 +779,29 @@ def main():
         if not running:
             break
 
+        if game.level_completed and frozen_background is not None:
+            screen.blit(frozen_background, (0, 0))
+            draw_level_complete_overlay(
+                screen,
+                game.completed_level_number,
+                game.score,
+                complete_title_font,
+                complete_body_font,
+                complete_button_font,
+            )
+            pygame.display.flip()
+            continue
+
         # -------------------------------------------------
         # M8: HORIZONTAL MOVEMENT AND WALL COLLISION
         # -------------------------------------------------
         keys = pygame.key.get_pressed()
         movement_yaw = 0.0 if top_down_mode else yaw
-        direction = movement_direction(keys, pygame, camera_yaw=movement_yaw)
+        direction = (
+            np.zeros(3, dtype=float)
+            if game.level_completed
+            else movement_direction(keys, pygame, camera_yaw=movement_yaw)
+        )
 
         moving = np.linalg.norm(direction) > 1e-8
         if moving:
@@ -663,14 +817,19 @@ def main():
         # -------------------------------------------------
         # M9: REAL VERTICAL JUMP PHYSICS
         # -------------------------------------------------
-        jump_controller.update(dt)
+        jump_controller.update(0.0 if game.level_completed else dt)
         player_position[1] = jump_controller.height
 
         # -------------------------------------------------
         # M10: BIRDS, HAZARDS, APPLES AND LEVEL RULES
         # -------------------------------------------------
-        game.update(dt)
-        collision = game.check_hazard_collisions(player_position)
+        if not game.level_completed:
+            game.update(dt)
+        collision = (
+            None
+            if game.level_completed
+            else game.check_hazard_collisions(player_position)
+        )
 
         if collision is not None:
             player_position = create_player_position()
@@ -686,20 +845,15 @@ def main():
                 status_message = f"Apple collected: +{points} points"
                 status_remaining = 1.5
 
-            finish_result = game.check_finish(player_position)
+            finish_result = (
+                None
+                if game.level_completed
+                else game.check_finish(player_position)
+            )
             if finish_result == "completed":
-                player_position = create_player_position()
-                jump_controller.reset()
-                particle_system.clear()
-                spark_timer = 0.0
-                triangle_count = 2 + 12 * len(game.wall_boxes)
-                follow_map_image = None
-                follow_map_depth = None
-                follow_map_target = None
                 finish_warning_active = False
-                status_message = f"Level completed! Now on level {game.level}"
-                status_remaining = 3.0
-                scene_dirty = True
+                status_message = "Level completed! Choose NEXT LEVEL to continue."
+                status_remaining = 0.0
 
             elif finish_result == "incomplete":
                 # The finish marker is not a trap: touching it early leaves
@@ -736,9 +890,9 @@ def main():
         else:
             spark_timer = 0.0
 
-        particle_system.update(dt)
+        particle_system.update(0.0 if game.level_completed else dt)
 
-        if status_remaining > 0.0:
+        if status_remaining > 0.0 and not game.level_completed:
             status_remaining = max(0.0, status_remaining - dt)
         else:
             status_message = ""
@@ -900,6 +1054,17 @@ def main():
             clock.get_fps(),
             camera_mode=("FOLLOW" if top_down_mode else "GARDEN"),
         )
+        if game.level_completed:
+            if frozen_background is None:
+                frozen_background = screen.copy()
+            draw_level_complete_overlay(
+                screen,
+                game.completed_level_number,
+                game.score,
+                complete_title_font,
+                complete_body_font,
+                complete_button_font,
+            )
         pygame.display.flip()
 
     pygame.quit()

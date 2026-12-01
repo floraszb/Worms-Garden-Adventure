@@ -98,6 +98,33 @@ def rasterize_triangle(
     target_image[update] = np.asarray(color, dtype=np.uint8)
 
 
+
+def sample_texture_bilinear(texture, u, v):
+    """Sample a repeating RGB texture with smooth bilinear filtering.
+
+    ``u`` and ``v`` may be scalars or NumPy arrays.  The returned value has
+    the broadcast UV shape followed by an RGB channel dimension.
+    """
+    texture_height, texture_width, _ = texture.shape
+    tex_x = np.mod(u, 1.0) * texture_width - 0.5
+    tex_y = np.mod(v, 1.0) * texture_height - 0.5
+    x0 = np.floor(tex_x).astype(np.int32)
+    y0 = np.floor(tex_y).astype(np.int32)
+    fx = np.asarray(tex_x - x0)[..., None]
+    fy = np.asarray(tex_y - y0)[..., None]
+    x0 %= texture_width
+    y0 %= texture_height
+    x1 = (x0 + 1) % texture_width
+    y1 = (y0 + 1) % texture_height
+
+    c00 = texture[y0, x0].astype(float)
+    c10 = texture[y0, x1].astype(float)
+    c01 = texture[y1, x0].astype(float)
+    c11 = texture[y1, x1].astype(float)
+    top = c00 * (1.0 - fx) + c10 * fx
+    bottom = c01 * (1.0 - fx) + c11 * fx
+    return top * (1.0 - fy) + bottom * fy
+
 def rasterize_textured_triangle(
     image,
     depth_buffer,
@@ -164,10 +191,8 @@ def rasterize_textured_triangle(
         u = wa * uvs[0, 0] + wb * uvs[1, 0] + wc * uvs[2, 0]
         v = wa * uvs[0, 1] + wb * uvs[1, 1] + wc * uvs[2, 1]
 
-    texture_height, texture_width, _ = texture.shape
-    texture_x = np.minimum((np.mod(u, 1.0) * texture_width).astype(np.int32), texture_width - 1)
-    texture_y = np.minimum((np.mod(v, 1.0) * texture_height).astype(np.int32), texture_height - 1)
-    sampled = texture[texture_y, texture_x].astype(float) * float(light_intensity)
+    # Bilinear filtering smooths texel transitions and wraps at texture edges.
+    sampled = sample_texture_bilinear(texture, u, v) * float(light_intensity)
     shaded = np.clip(sampled, 0, 255).astype(np.uint8)
 
     target_depth[update] = depth[update]

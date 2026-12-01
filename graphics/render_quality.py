@@ -1,9 +1,9 @@
 """Pure helpers for framebuffer sizing and resolution-aware projection."""
 
 QUALITY_PRESETS = {
-    "FAST": 300,
-    "BALANCED": 420,
-    "HIGH": 700,
+    "FAST": 360,
+    "BALANCED": 480,
+    "HIGH": 640,
     "NATIVE": None,
 }
 QUALITY_ORDER = ["FAST", "BALANCED", "HIGH", "NATIVE"]

@@ -4,11 +4,29 @@ import numpy as np
 
 from graphics.rasterizer import (
     create_frame,
-    rasterize_textured_triangle
+    rasterize_textured_triangle,
+    sample_texture_bilinear,
 )
 
 
 class TestTexturedRasterizer(unittest.TestCase):
+
+    def test_bilinear_sampler_blends_neighbouring_texels(self):
+        texture = np.array([
+            [[0, 0, 0], [100, 100, 100]],
+            [[200, 200, 200], [255, 255, 255]],
+        ], dtype=np.uint8)
+        sample = sample_texture_bilinear(texture, 0.5, 0.5)
+        np.testing.assert_allclose(sample, [138.75, 138.75, 138.75], atol=0.01)
+
+    def test_bilinear_sampler_wraps_at_texture_edges(self):
+        texture = np.array([
+            [[0, 0, 0], [100, 100, 100]],
+            [[0, 0, 0], [100, 100, 100]],
+        ], dtype=np.uint8)
+        left = sample_texture_bilinear(texture, 0.0, 0.5)
+        right = sample_texture_bilinear(texture, 1.0, 0.5)
+        np.testing.assert_allclose(left, right)
 
     def test_triangle_draws_texture_pixels(self):
         image, depth_buffer = create_frame(64, 64)

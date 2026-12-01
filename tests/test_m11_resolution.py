@@ -5,7 +5,7 @@ from graphics.render_quality import calculate_render_dimensions, projection_scal
 
 class TestM11RenderDimensions(unittest.TestCase):
     def test_fast_mode_uses_development_resolution(self):
-        self.assertEqual(calculate_render_dimensions(1280, 800, "FAST"), (480, 300))
+        self.assertEqual(calculate_render_dimensions(1280, 800, "FAST"), (576, 360))
 
     def test_balanced_mode_is_sharper_than_fast(self):
         fast = calculate_render_dimensions(1280, 800, "FAST")
@@ -13,7 +13,7 @@ class TestM11RenderDimensions(unittest.TestCase):
         self.assertGreater(balanced[0] * balanced[1], fast[0] * fast[1])
 
     def test_high_mode_uses_higher_sampling(self):
-        self.assertEqual(calculate_render_dimensions(1280, 800, "HIGH"), (1120, 700))
+        self.assertEqual(calculate_render_dimensions(1280, 800, "HIGH"), (1024, 640))
 
     def test_native_mode_matches_window_size(self):
         self.assertEqual(calculate_render_dimensions(1280, 800, "NATIVE"), (1280, 800))
@@ -28,10 +28,10 @@ class TestM11RenderDimensions(unittest.TestCase):
 
 
     def test_projection_scale_preserves_framing_between_quality_modes(self):
-        focal_fast, ortho_fast = projection_scales(300)
-        focal_high, ortho_high = projection_scales(700)
-        self.assertAlmostEqual(focal_high / focal_fast, 700 / 300)
-        self.assertAlmostEqual(ortho_high / ortho_fast, 700 / 300)
+        focal_fast, ortho_fast = projection_scales(360)
+        focal_high, ortho_high = projection_scales(640)
+        self.assertAlmostEqual(focal_high / focal_fast, 640 / 360)
+        self.assertAlmostEqual(ortho_high / ortho_fast, 640 / 360)
 
     def test_invalid_mode_is_rejected(self):
         with self.assertRaises(ValueError):

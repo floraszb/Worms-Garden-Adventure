@@ -22,54 +22,53 @@ def _noisy_rgb(base, variation, seed, size=TEXTURE_SIZE):
 
 
 def create_grass_texture(output_path="grass.png", seed=12):
-    """Generate a lush, softly mottled grass texture with tiny wildflowers."""
+    """Generate a calmer, softer meadow texture for the stylized art direction."""
     rng = random.Random(seed)
-    image = _noisy_rgb((101, 153, 82), 5.5, seed)
+    image = _noisy_rgb((112, 166, 91), 2.8, seed)
     draw = ImageDraw.Draw(image)
 
     grass_colors = (
-        (63, 119, 68), (79, 139, 75), (112, 164, 91),
-        (124, 169, 96), (72, 128, 69), (139, 174, 101),
+        (91, 145, 78), (102, 157, 83), (125, 174, 96),
+        (132, 180, 103), (94, 151, 78), (145, 184, 111),
     )
-    # Fine blades and soft ground flecks break up the repeating cell pattern.
-    for _ in range(520):
+    # Broad, low-contrast strokes read as grass without creating visual noise.
+    for _ in range(210):
         x = rng.randrange(TEXTURE_SIZE)
         y = rng.randrange(TEXTURE_SIZE)
         tone = rng.choice(grass_colors)
-        draw.line((x, y, x + rng.choice((-1, 0, 1)), y - rng.randrange(1, 5)), fill=tone, width=1)
+        draw.line((x, y, x + rng.choice((-2, -1, 0, 1, 2)),
+                   y - rng.randrange(2, 6)), fill=tone, width=1)
 
-    # Small, sparse flowers make the floor feel like a storybook meadow.
-    flower_palette = ((246, 190, 208), (235, 226, 178), (201, 190, 235), (245, 239, 218))
-    for _ in range(8):
-        x = rng.randrange(5, TEXTURE_SIZE - 5)
-        y = rng.randrange(5, TEXTURE_SIZE - 5)
+    # A few tiny flowers add colour while leaving most of the lawn uncluttered.
+    flower_palette = ((244, 181, 202), (242, 225, 169), (198, 185, 231))
+    for _ in range(5):
+        x = rng.randrange(7, TEXTURE_SIZE - 7)
+        y = rng.randrange(7, TEXTURE_SIZE - 7)
         color = rng.choice(flower_palette)
-        radius = rng.choice((1, 2))
-        draw.ellipse((x - radius, y - radius, x + radius, y + radius), fill=color)
-        draw.point((x, y), fill=(249, 218, 125))
+        draw.ellipse((x - 1, y - 1, x + 1, y + 1), fill=color)
+        draw.point((x, y), fill=(250, 218, 125))
 
     image.save(output_path)
     return image
 
 
 def create_stone_texture(output_path="stone.png", seed=24):
-    """Generate gently rounded lavender-grey fairy-stone brickwork."""
+    """Generate larger softly bevelled stone blocks with a warm cartoon finish."""
     rng = random.Random(seed)
-    image = _noisy_rgb((139, 139, 150), 4.0, seed)
+    image = _noisy_rgb((151, 153, 164), 2.8, seed)
     draw = ImageDraw.Draw(image)
 
-    grout = (91, 100, 105)
-    draw.rectangle((0, 0, TEXTURE_SIZE - 1, TEXTURE_SIZE - 1), outline=grout, width=3)
+    grout = (103, 111, 119)
     block_colors = (
-        (176, 169, 171), (158, 163, 174), (187, 174, 171),
-        (165, 176, 170), (151, 164, 177), (190, 181, 169),
+        (184, 177, 181), (169, 174, 184), (194, 180, 173),
+        (172, 184, 174), (160, 174, 188), (198, 188, 174),
     )
-    rows = 4
+    rows = 3
     block_h = TEXTURE_SIZE // rows
-    block_w = TEXTURE_SIZE // 4
+    block_w = TEXTURE_SIZE // 3
     for row in range(rows):
         offset = 0 if row % 2 == 0 else -(block_w // 2)
-        for column in range(5):
+        for column in range(4):
             x0 = max(0, column * block_w + offset + 2)
             x1 = min(TEXTURE_SIZE - 1, x0 + block_w - 4)
             y0 = row * block_h + 2
@@ -77,15 +76,12 @@ def create_stone_texture(output_path="stone.png", seed=24):
             if x1 <= x0 + 6 or y1 <= y0 + 6:
                 continue
             color = rng.choice(block_colors)
-            draw.rounded_rectangle((x0, y0, x1, y1), radius=3, fill=color,
-                                   outline=(119, 127, 137), width=2)
-            # A narrow highlight along the upper edge gives each block a bevel.
-            draw.line((x0 + 4, y0 + 3, x1 - 4, y0 + 3), fill=(211, 200, 190), width=1)
-            for _ in range(8):
-                sx = rng.randint(max(0, x0 + 3), min(TEXTURE_SIZE - 1, x1 - 3))
-                sy = rng.randint(max(0, y0 + 4), min(TEXTURE_SIZE - 1, y1 - 3))
-                shade = rng.choice(((127, 137, 144), (208, 192, 178), (142, 160, 151)))
-                draw.point((sx, sy), fill=shade)
+            draw.rounded_rectangle((x0, y0, x1, y1), radius=5, fill=color,
+                                   outline=grout, width=2)
+            draw.line((x0 + 6, y0 + 4, x1 - 6, y0 + 4),
+                      fill=(218, 207, 197), width=2)
+            draw.line((x0 + 5, y1 - 3, x1 - 5, y1 - 3),
+                      fill=(137, 143, 153), width=1)
 
     image.save(output_path)
     return image

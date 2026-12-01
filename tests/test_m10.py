@@ -288,7 +288,7 @@ class TestLevelProgression(unittest.TestCase):
 
         self.assertTrue(self.game.all_apples_collected)
 
-    def test_completed_level_increments_level(self):
+    def test_completed_level_waits_for_explicit_next_level_action(self):
         for apple in self.game.apples:
             self.game.collect_apples(
                 apple.position_at(self.game.elapsed_time)
@@ -301,8 +301,37 @@ class TestLevelProgression(unittest.TestCase):
 
         result = self.game.check_finish(finish_position)
 
+        old_maze = self.game.maze
         self.assertEqual(result, "completed")
+        self.assertEqual(self.game.level, 1)
+        self.assertTrue(self.game.level_completed)
+        self.assertEqual(self.game.completed_level_number, 1)
+        self.assertIs(self.game.maze, old_maze)
+
+        self.assertTrue(self.game.advance_to_next_level())
         self.assertEqual(self.game.level, 2)
+        self.assertFalse(self.game.level_completed)
+        self.assertIsNot(self.game.maze, old_maze)
+
+    def test_cannot_advance_before_level_is_completed(self):
+        self.assertFalse(self.game.advance_to_next_level())
+        self.assertEqual(self.game.level, 1)
+
+    def test_completed_level_freezes_timer_and_birds(self):
+        for apple in self.game.apples:
+            self.game.collect_apples(apple.position_at(self.game.elapsed_time))
+        finish_position = cell_center_3d(
+            *FINISH_CELL, height=PLAYER_START_HEIGHT
+        )
+        self.game.check_finish(finish_position)
+
+        old_elapsed = self.game.elapsed_time
+        old_positions = [bird.position.copy() for bird in self.game.birds]
+        self.game.update(1.0)
+
+        self.assertEqual(self.game.elapsed_time, old_elapsed)
+        for bird, old_position in zip(self.game.birds, old_positions):
+            np.testing.assert_array_equal(bird.position, old_position)
 
     def test_score_persists_between_levels(self):
         for apple in self.game.apples:
@@ -320,6 +349,8 @@ class TestLevelProgression(unittest.TestCase):
         self.game.check_finish(finish_position)
 
         self.assertEqual(self.game.score, old_score)
+        self.assertTrue(self.game.advance_to_next_level())
+        self.assertEqual(self.game.score, old_score)
 
     def test_new_level_generates_new_objects(self):
         old_maze = self.game.maze
@@ -335,6 +366,8 @@ class TestLevelProgression(unittest.TestCase):
         )
 
         self.game.check_finish(finish_position)
+        self.assertIs(self.game.maze, old_maze)
+        self.assertTrue(self.game.advance_to_next_level())
 
         self.assertEqual(len(self.game.apples), 4)
         self.assertEqual(len(self.game.water_holes), 9)
@@ -358,6 +391,7 @@ class TestLevelProgression(unittest.TestCase):
         self.assertEqual(self.game.score, 0)
         self.assertEqual(self.game.level, 1)
         self.assertEqual(self.game.collected_apples, 0)
+        self.assertFalse(self.game.level_completed)
 
     def test_timer_advances_and_resets_on_new_level(self):
         self.game.update(2.5)

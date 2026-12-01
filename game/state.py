@@ -275,6 +275,8 @@ class GameSession:
         self.level = 1
         self.score = 0
         self.elapsed_time = 0.0
+        self.level_completed = False
+        self.completed_level_number = None
 
         self.generate_level()
 
@@ -290,6 +292,8 @@ class GameSession:
         """
 
         self.elapsed_time = 0.0
+        self.level_completed = False
+        self.completed_level_number = None
 
         # Use a reproducible seed from this session's RNG.
         maze_seed = self.rng.randrange(0, 2**32)
@@ -469,6 +473,9 @@ class GameSession:
         if dt < 0:
             raise ValueError("Delta time cannot be negative.")
 
+        if self.level_completed:
+            return
+
         self.elapsed_time += dt
 
         for bird in self.birds:
@@ -640,7 +647,7 @@ class GameSession:
         apples have been collected.
 
         Returns:
-            "completed" if the level advanced
+            "completed" when the level-complete state is entered
             "incomplete" if the player reached the exit early
             None if the player is not at the exit
         """
@@ -661,20 +668,24 @@ class GameSession:
         if self.collected_apples != TOTAL_APPLES:
             return "incomplete"
 
-        self.complete_level()
-
+        # Keep the completed maze in place until the player chooses to
+        # continue. This gives the preview a stable scene for its level-end UI.
+        self.level_completed = True
+        self.completed_level_number = self.level
         return "completed"
 
-    def complete_level(self):
-        """
-        Advance to a fresh level.
-
-        Score persists between levels.
-        """
+    def advance_to_next_level(self):
+        """Generate the next level after the completion screen is accepted."""
+        if not self.level_completed:
+            return False
 
         self.level += 1
-
         self.generate_level()
+        return True
+
+    def complete_level(self):
+        """Compatibility wrapper for advancing after a completed level."""
+        return self.advance_to_next_level()
 
     # ======================================
     # FULL RESTART
