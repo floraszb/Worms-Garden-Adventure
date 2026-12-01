@@ -1,11 +1,13 @@
 import math
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import numpy as np
 
 from graphics.camera import camera_basis
 from graphics.maze_renderer import render_maze, wall_intersects_view
+from graphics.scene_renderer import render_game_objects
 from game.state import GameSession
 from physics.movement import create_player_position
 from graphics.first_person import (
@@ -46,6 +48,20 @@ class TestFirstPersonCamera(unittest.TestCase):
             [1.0, 0.2, 2.0], [4.0, 8.0, 0.0]
         )
         np.testing.assert_allclose(target - eye, [2.2, 0.0, 0.0], atol=1e-8)
+
+    def test_camera_can_pitch_down_to_show_ground_hazards(self):
+        eye, target = first_person_camera_pose(
+            [1.0, 0.22, 2.0], [1.0, 0.0, 0.0], look_down=0.30
+        )
+        self.assertAlmostEqual(eye[1] - target[1], 0.30)
+        self.assertAlmostEqual(target[0] - eye[0], 2.2)
+        self.assertAlmostEqual(target[2] - eye[2], 0.0)
+
+    def test_camera_rejects_negative_look_down(self):
+        with self.assertRaises(ValueError):
+            first_person_camera_pose(
+                [1.0, 0.22, 2.0], [1.0, 0.0, 0.0], look_down=-0.1
+            )
 
     def test_first_person_fov_has_valid_pixel_focal_length(self):
         self.assertAlmostEqual(first_person_focal_length(400), 275.2764, delta=0.01)
@@ -92,6 +108,43 @@ class TestFirstPersonCamera(unittest.TestCase):
         self.assertEqual(image.shape, (72, 99, 3))
         self.assertTrue(np.isfinite(depth).any())
         self.assertGreater(np.unique(image.reshape(-1, 3), axis=0).shape[0], 3)
+
+    def test_first_person_renders_a_water_puddle_in_front_of_the_worm(self):
+        player = np.array([0.5, 0.22, 1.5], dtype=float)
+        heading = np.array([1.0, 0.0, 0.0], dtype=float)
+        eye, target = first_person_camera_pose(
+            player, heading, look_down=0.30
+        )
+        game = SimpleNamespace(
+            water_holes=[SimpleNamespace(position=np.array([2.5, 0.0, 1.5]))],
+            apples=[],
+            birds=[],
+            maze=[[{"walls": {"N": True, "E": True, "S": True, "W": True}}]],
+            elapsed_time=0.0,
+        )
+        image = np.zeros((80, 120, 3), dtype=np.uint8)
+        depth = np.full((80, 120), np.inf, dtype=float)
+        render_game_objects(
+            image,
+            depth,
+            game,
+            player,
+            heading,
+            eye,
+            target,
+            first_person_focal_length(80),
+            draw_player=False,
+            cull_objects=True,
+            max_object_distance=5.0,
+        )
+        # The 3D puddle's turquoise outer disc and blue center must both
+        # contribute visible pixels to the first-person framebuffer.
+        turquoise_pixels = (
+            (image[:, :, 1] > image[:, :, 0])
+            & (image[:, :, 2] > image[:, :, 0])
+        )
+        self.assertGreater(int(np.count_nonzero(turquoise_pixels)), 0)
+        self.assertGreater(float(np.min(depth)), 0.0)
 
     def test_wall_in_front_of_camera_passes_frustum_culling(self):
         eye = np.array([0.0, 0.4, 0.0])

@@ -8,6 +8,7 @@ import numpy as np
 FIRST_PERSON_EYE_HEIGHT = 0.18
 FIRST_PERSON_LOOK_DISTANCE = 2.2
 FIRST_PERSON_FOV_DEGREES = 72.0
+FIRST_PERSON_LOOK_DOWN = 0.30
 VIEW_MODES = ("GARDEN", "FOLLOW", "FIRST_PERSON")
 
 
@@ -42,14 +43,22 @@ def first_person_camera_pose(
     player_heading,
     eye_height=FIRST_PERSON_EYE_HEIGHT,
     look_distance=FIRST_PERSON_LOOK_DISTANCE,
+    look_down=0.0,
 ):
-    """Return an eye-level camera pose that follows and faces with the worm."""
+    """Return an eye-level camera pose that follows and faces with the worm.
+
+    ``look_down`` lowers the target point relative to the eye. A small value
+    makes ground hazards visible in first-person without making the view feel
+    like a steep overhead camera.
+    """
     position = np.asarray(player_position, dtype=float)
     heading = np.asarray(player_heading, dtype=float)
     if position.shape != (3,) or heading.shape != (3,):
         raise ValueError("Player position and heading must each contain 3 coordinates.")
-    if eye_height < 0 or look_distance <= 0:
-        raise ValueError("Eye height must be non-negative and look distance positive.")
+    if eye_height < 0 or look_distance <= 0 or look_down < 0:
+        raise ValueError(
+            "Eye height and look-down must be non-negative, and look distance positive."
+        )
 
     horizontal = np.array([heading[0], 0.0, heading[2]], dtype=float)
     length = float(np.linalg.norm(horizontal))
@@ -60,6 +69,7 @@ def first_person_camera_pose(
     eye = position.copy()
     eye[1] += float(eye_height)
     target = eye + horizontal * float(look_distance)
+    target[1] -= float(look_down)
     return eye, target
 
 

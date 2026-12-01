@@ -13,6 +13,7 @@ from graphics.follow_camera import (
     build_follow_map, crop_follow_view,
 )
 from graphics.first_person import (
+    FIRST_PERSON_LOOK_DOWN,
     first_person_camera_pose, first_person_focal_length,
     heading_from_yaw, heading_to_open_passage,
     next_view_mode, yaw_from_heading,
@@ -422,7 +423,7 @@ def draw_hud(
         controls_2 = "TOP-DOWN FOLLOW VIEW     PRESS V FOR WORM'S-EYE VIEW"
         controls_3 = "F: FIREWORK     CLICK: FIREWORK     R: RESTART     ESC: QUIT"
     elif camera_mode == "FIRST PERSON":
-        controls_2 = "Q / E: TURN LEFT / RIGHT     LIVE MINIMAP: WORM, BIRDS AND APPLES"
+        controls_2 = "Q / E: TURN LEFT / RIGHT     MINIMAP: WORM, BIRDS, APPLES AND WATER"
         controls_3 = "V: GARDEN VIEW     F: FIREWORK     R: RESTART     1-4 / F5: QUALITY     ESC: QUIT"
     else:
         controls_2 = "ORBIT  Q / E     ZOOM  MOUSE WHEEL     HEIGHT  PAGE UP / DOWN     F: FIREWORK     CLICK: FIREWORK"
@@ -514,9 +515,18 @@ def draw_minimap(screen, game, player_position, small_font):
             max(map_y + 1, min(map_y + map_height - 1, py)),
         )
 
-    # Finish marker, then uncollected apples and moving enemies.
+    # Finish marker, then water hazards, uncollected apples, and moving enemies.
     finish_point = map_point((cols - 0.5, 0.0, rows // 2 + 0.5))
     pygame.draw.circle(screen, (238, 239, 222), finish_point, max(2, wall_width + 1))
+
+    # Blue/cyan dots show the exact ground-hazard cells so players can plan
+    # their route and line up jumps before reaching a puddle.
+    water_radius = max(3, int(round(cell_scale * 0.32)))
+    for hole in game.water_holes:
+        water_point = map_point(hole.position)
+        pygame.draw.circle(screen, (20, 72, 91), water_point, water_radius + 1)
+        pygame.draw.circle(screen, (72, 218, 230), water_point, water_radius)
+        pygame.draw.circle(screen, (190, 250, 245), water_point, max(1, water_radius // 3))
 
     apple_radius = max(2, int(round(cell_scale * 0.26)))
     for apple in game.apples:
@@ -535,14 +545,18 @@ def draw_minimap(screen, game, player_position, small_font):
     pygame.draw.circle(screen, (94, 255, 203), player_point, max(3, int(round(cell_scale * 0.32))))
     pygame.draw.circle(screen, (246, 255, 232), player_point, max(1, int(round(cell_scale * 0.12))))
 
-    # Compact legend beneath the map.
+    # Compact four-item legend beneath the map.
     legend_y = panel_y + panel_height - 19
     legend_items = (
-        (panel_x + 14, (94, 255, 203), "WORM"),
-        (panel_x + panel_width // 3, (235, 73, 82), "BIRDS"),
-        (panel_x + 2 * panel_width // 3, (255, 207, 63), "APPLES"),
+        ((94, 255, 203), "WORM"),
+        ((235, 73, 82), "BIRDS"),
+        ((255, 207, 63), "APPLES"),
+        ((72, 218, 230), "WATER"),
     )
-    for legend_x, color, label in legend_items:
+    legend_start = panel_x + 12
+    legend_step = (panel_width - 24) // len(legend_items)
+    for index, (color, label) in enumerate(legend_items):
+        legend_x = legend_start + index * legend_step
         pygame.draw.circle(screen, color, (legend_x + 3, legend_y + 5), 3)
         legend_surface = small_font.render(label, True, (229, 229, 207))
         screen.blit(legend_surface, (legend_x + 10, legend_y))
@@ -1175,7 +1189,9 @@ def main():
             focal_length = first_person_focal_length(first_height)
             _, ortho_scale = projection_scales(first_height)
             active_eye, active_target = first_person_camera_pose(
-                player_position, player_heading
+                player_position,
+                player_heading,
+                look_down=FIRST_PERSON_LOOK_DOWN,
             )
             render_start = time.perf_counter()
             frame_image, frame_depth = render_maze(
