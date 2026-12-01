@@ -5,7 +5,9 @@ import numpy as np
 from graphics.camera import camera_basis, world_to_camera
 from graphics.materials import calculate_face_normal, calculate_lighting
 from graphics.mesh import create_cube, transform_mesh
-from graphics.rasterizer import create_frame, rasterize_textured_triangle
+from graphics.rasterizer import (
+    create_frame, rasterize_triangle, rasterize_textured_triangle, clip_triangle_near,
+)
 from graphics.textures import load_texture
 from graphics.transforms import compose_transform
 from graphics.landscape import render_landscape
@@ -177,10 +179,100 @@ def draw_wall_box(image, depth_buffer, wall, stone_texture,
         )
 
 
+
+
+def draw_solid_world_triangle(image, depth_buffer, world_vertices, color,
+                              camera_position, basis, focal_length,
+                              projection="perspective", ortho_scale=45.0):
+    """Flat-shade and depth-rasterize a real 3D triangle without texture sampling."""
+    camera_vertices = np.asarray([
+        world_to_camera(vertex, camera_position, basis=basis)
+        for vertex in world_vertices
+    ], dtype=float)
+    if np.all(camera_vertices[:, 2] >= NEAR_PLANE):
+        clipped_triangles = [camera_vertices]
+    else:
+        clipped_triangles = clip_triangle_near(camera_vertices, NEAR_PLANE)
+
+    height, width, _ = image.shape
+    for triangle in clipped_triangles:
+        projected = [
+            project_camera_point(
+                vertex, width, height, focal_length,
+                projection=projection, ortho_scale=ortho_scale,
+            )
+            for vertex in triangle
+        ]
+        if any(vertex is None for vertex in projected):
+            continue
+        rasterize_triangle(image, depth_buffer, projected, color)
+
+
+def draw_solid_wall_box(image, depth_buffer, wall, camera_position, basis,
+                        focal_length, projection="perspective", ortho_scale=45.0):
+    """Render a stone wall as flat-shaded 3D triangles for the moving view."""
+    vertices = box_vertices(wall["center"], wall["size"])
+    center = np.asarray(wall["center"], dtype=float)
+    variation = ((int(round(center[0] * 7.0 + center[2] * 11.0)) % 5) - 2) * 3.0
+    base_color = np.array([145.0, 145.0, 158.0]) + variation
+    camera_position = np.asarray(camera_position, dtype=float)
+    for face in BOX_FACES:
+        quad = [vertices[index] for index in face]
+        normal = calculate_face_normal(quad[0], quad[1], quad[2])
+        face_center = np.mean(quad, axis=0)
+        if np.dot(normal, camera_position - face_center) <= 0.0:
+            continue
+        diffuse = max(0.0, float(np.dot(normal, LIGHT_DIRECTION)))
+        intensity = 0.56 + 0.44 * diffuse
+        color = tuple(np.clip(base_color * intensity, 0, 255).astype(np.uint8))
+        draw_solid_world_triangle(
+            image, depth_buffer, [quad[0], quad[1], quad[2]], color,
+            camera_position, basis, focal_length, projection, ortho_scale,
+        )
+        draw_solid_world_triangle(
+            image, depth_buffer, [quad[0], quad[2], quad[3]], color,
+            camera_position, basis, focal_length, projection, ortho_scale,
+        )
+
+def wall_intersects_view(wall, camera_position, basis, width, height,
+                         focal_length, projection="perspective",
+                         ortho_scale=45.0, max_view_distance=None):
+    """Cheap bounding-sphere test for a wall box against the camera frustum."""
+    center = np.asarray(wall["center"], dtype=float)
+    half_size = np.asarray(wall["size"], dtype=float) * 0.5
+    radius = float(np.linalg.norm(half_size))
+    relative = center - np.asarray(camera_position, dtype=float)
+    right, up, forward = basis
+    camera_x = float(np.dot(relative, right))
+    camera_y = float(np.dot(relative, up))
+    camera_z = float(np.dot(relative, forward))
+
+    if camera_z + radius < NEAR_PLANE:
+        return False
+    if max_view_distance is not None and camera_z - radius > max_view_distance:
+        return False
+
+    if projection == "perspective":
+        visible_depth = max(NEAR_PLANE, camera_z + radius)
+        horizontal_limit = (width * 0.5 / focal_length) * visible_depth + radius
+        vertical_limit = (height * 0.5 / focal_length) * visible_depth + radius
+    else:
+        horizontal_limit = width * 0.5 / ortho_scale + radius
+        vertical_limit = height * 0.5 / ortho_scale + radius
+
+    return abs(camera_x) <= horizontal_limit and abs(camera_y) <= vertical_limit
+
 def render_maze(maze, width=1000, height=700, camera_position=None,
                 target=None, focal_length=650, projection="perspective",
-                ortho_scale=45.0):
-    """Render the textured maze and return its RGB image and depth buffer."""
+                ortho_scale=45.0, include_landscape=True,
+                include_clouds=True, wall_boxes=None, frustum_cull=False,
+                max_view_distance=None, fast_mode=False):
+    """Render the textured maze and return its RGB image and depth buffer.
+
+    ``include_landscape`` and ``include_clouds`` can be disabled for the
+    moving first-person camera, where the maze walls and floor matter most.
+    Supplying ``wall_boxes`` reuses the level's already-built collision boxes.
+    """
     if not maze or not maze[0]:
         raise ValueError("Maze must contain at least one row and one column.")
     if width <= 0 or height <= 0:
@@ -214,25 +306,31 @@ def render_maze(maze, width=1000, height=700, camera_position=None,
     sky_rows = sky_top[None, None, :] * (1.0 - gradient) + sky_horizon[None, None, :] * gradient
     image[:] = np.clip(sky_rows, 0, 255).astype(np.uint8)
 
-    # Soft pastel cloud wisps are part of the background only; the depth buffer
-    # keeps all world geometry correctly in front of them.
-    yy, xx = np.mgrid[0:height, 0:width]
-    cloud_field = np.zeros((height, width), dtype=float)
-    for cx, cy, rx, ry, strength in (
-        (0.18 * width, 0.20 * height, 0.11 * width, 0.055 * height, 0.30),
-        (0.70 * width, 0.15 * height, 0.15 * width, 0.060 * height, 0.26),
-        (0.91 * width, 0.31 * height, 0.09 * width, 0.045 * height, 0.22),
-    ):
-        cloud_field += strength * np.exp(
-            -0.5 * (((xx - cx) / max(1.0, rx)) ** 2 + ((yy - cy) / max(1.0, ry)) ** 2)
-        )
-    cloud_field = np.clip(cloud_field, 0.0, 0.24)[..., None]
-    cloud_tint = np.array([255.0, 226.0, 222.0])[None, None, :]
-    image[:] = np.clip(image.astype(float) * (1.0 - cloud_field) + cloud_tint * cloud_field, 0, 255).astype(np.uint8)
+    # Soft pastel cloud wisps are part of the background only.  The moving
+    # first-person view skips this screen-space background work for speed.
+    if include_clouds:
+        yy, xx = np.mgrid[0:height, 0:width]
+        cloud_field = np.zeros((height, width), dtype=float)
+        for cx, cy, rx, ry, strength in (
+            (0.18 * width, 0.20 * height, 0.11 * width, 0.055 * height, 0.30),
+            (0.70 * width, 0.15 * height, 0.15 * width, 0.060 * height, 0.26),
+            (0.91 * width, 0.31 * height, 0.09 * width, 0.045 * height, 0.22),
+        ):
+            cloud_field += strength * np.exp(
+                -0.5 * (((xx - cx) / max(1.0, rx)) ** 2 + ((yy - cy) / max(1.0, ry)) ** 2)
+            )
+        cloud_field = np.clip(cloud_field, 0.0, 0.24)[..., None]
+        cloud_tint = np.array([255.0, 226.0, 222.0])[None, None, :]
+        image[:] = np.clip(
+            image.astype(float) * (1.0 - cloud_field) + cloud_tint * cloud_field,
+            0, 255,
+        ).astype(np.uint8)
 
-    # Cached texture arrays are shared across renders; files are not reopened.
-    grass_texture = load_texture("grass.png")
-    stone_texture = load_texture("stone.png")
+    # Cached texture arrays are shared across normal renders; the fast moving
+    # camera uses solid triangle colors to avoid a full-frame texture sampler.
+    if not fast_mode:
+        grass_texture = load_texture("grass.png")
+        stone_texture = load_texture("stone.png")
 
     # The lawn extends well beyond the walls to create a real garden setting.
     # The decorative props are placed in this outer ring, never in the maze.
@@ -253,24 +351,50 @@ def render_maze(maze, width=1000, height=700, camera_position=None,
         (right * 0.32, far * 0.32),
         (right * 0.32, near * 0.32),
     ]
-    draw_textured_quad(
-        image, depth_buffer, ground, grass_texture,
-        camera_position, basis, focal_length, ground_uv,
-        projection=projection, ortho_scale=ortho_scale,
-    )
+    if fast_mode:
+        draw_solid_world_triangle(
+            image, depth_buffer, [ground[0], ground[1], ground[2]],
+            (104, 151, 92), camera_position, basis, focal_length,
+            projection, ortho_scale,
+        )
+        draw_solid_world_triangle(
+            image, depth_buffer, [ground[0], ground[2], ground[3]],
+            (104, 151, 92), camera_position, basis, focal_length,
+            projection, ortho_scale,
+        )
+    else:
+        draw_textured_quad(
+            image, depth_buffer, ground, grass_texture,
+            camera_position, basis, focal_length, ground_uv,
+            projection=projection, ortho_scale=ortho_scale,
+        )
 
     # Static scenery is baked into the cached maze framebuffer, so it is only
     # rasterized again when the camera or level changes.
-    render_landscape(
-        image, depth_buffer, cols, rows, camera_position, target,
-        focal_length, projection=projection, ortho_scale=ortho_scale,
-    )
-
-    for wall in maze_to_wall_boxes(maze):
-        draw_wall_box(
-            image, depth_buffer, wall, stone_texture,
-            camera_position, basis, focal_length,
-            projection=projection, ortho_scale=ortho_scale,
+    if include_landscape:
+        render_landscape(
+            image, depth_buffer, cols, rows, camera_position, target,
+            focal_length, projection=projection, ortho_scale=ortho_scale,
         )
+
+    active_wall_boxes = maze_to_wall_boxes(maze) if wall_boxes is None else wall_boxes
+    for wall in active_wall_boxes:
+        if frustum_cull and not wall_intersects_view(
+            wall, camera_position, basis, width, height, focal_length,
+            projection=projection, ortho_scale=ortho_scale,
+            max_view_distance=max_view_distance,
+        ):
+            continue
+        if fast_mode:
+            draw_solid_wall_box(
+                image, depth_buffer, wall, camera_position, basis,
+                focal_length, projection=projection, ortho_scale=ortho_scale,
+            )
+        else:
+            draw_wall_box(
+                image, depth_buffer, wall, stone_texture,
+                camera_position, basis, focal_length,
+                projection=projection, ortho_scale=ortho_scale,
+            )
 
     return image, depth_buffer

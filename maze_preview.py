@@ -12,6 +12,11 @@ from graphics.follow_camera import (
     FOLLOW_PIXELS_PER_UNIT, FOLLOW_CAMERA_HEIGHT,
     build_follow_map, crop_follow_view,
 )
+from graphics.first_person import (
+    first_person_camera_pose, first_person_focal_length,
+    heading_from_yaw, heading_to_open_passage,
+    next_view_mode, yaw_from_heading,
+)
 from graphics.render_quality import (
     QUALITY_ORDER, calculate_render_dimensions, projection_scales,
 )
@@ -29,6 +34,13 @@ from physics.jumping import JumpController
 
 # Maximum frame rate; actual FPS depends on rendering load and display refresh.
 TARGET_FPS = 120
+FIRST_PERSON_HEIGHT_BY_QUALITY = {
+    "FAST": 200,
+    "BALANCED": 240,
+    "HIGH": 280,
+    "NATIVE": 320,
+}
+FIRST_PERSON_TURN_STEP = 0.12
 
 
 # =========================================================
@@ -351,6 +363,8 @@ def draw_hud(
     triangle_count,
     fps,
     camera_mode="GARDEN",
+    render_width=None,
+    render_height=None,
 ):
     """Draw a soft, storybook-style HUD over the 3D garden."""
     window_width, window_height = screen.get_size()
@@ -378,9 +392,11 @@ def draw_hud(
     )
     screen.blit(font.render(stats, True, gold), (panel_rect.x + 18, panel_rect.y + 43))
 
+    shown_width = RENDER_WIDTH if render_width is None else int(render_width)
+    shown_height = RENDER_HEIGHT if render_height is None else int(render_height)
     diagnostics = (
         f"{camera_mode} VIEW  |  {projection.upper()}  |  {quality_mode}  |  "
-        f"{RENDER_WIDTH}x{RENDER_HEIGHT}  |  {fps:.0f} FPS  |  "
+        f"{shown_width}x{shown_height}  |  {fps:.0f} FPS  |  "
         f"{render_time_ms:.0f} ms render  |  {triangle_count} maze triangles"
     )
     diagnostics_surface = small_font.render(diagnostics, True, muted)
@@ -401,16 +417,137 @@ def draw_hud(
     screen.blit(footer, footer_rect.topleft)
     pygame.draw.rect(screen, (111, 157, 125), footer_rect, width=1, border_radius=15)
 
-    controls_1 = "MOVE  WASD / ARROWS     JUMP  SPACE     TELEPORT  T     FOLLOW VIEW  V"
+    controls_1 = "MOVE  WASD / ARROWS     JUMP  SPACE     TELEPORT  T     CYCLE VIEWS  V"
     if camera_mode == "FOLLOW":
-        controls_2 = "FOLLOW CAMERA TRACKS THE WORM     PRESS V TO RETURN TO THE GARDEN VIEW"
+        controls_2 = "TOP-DOWN FOLLOW VIEW     PRESS V FOR WORM'S-EYE VIEW"
         controls_3 = "F: FIREWORK     CLICK: FIREWORK     R: RESTART     ESC: QUIT"
+    elif camera_mode == "FIRST PERSON":
+        controls_2 = "Q / E: TURN LEFT / RIGHT     LIVE MINIMAP: WORM, BIRDS AND APPLES"
+        controls_3 = "V: GARDEN VIEW     F: FIREWORK     R: RESTART     1-4 / F5: QUALITY     ESC: QUIT"
     else:
         controls_2 = "ORBIT  Q / E     ZOOM  MOUSE WHEEL     HEIGHT  PAGE UP / DOWN     F: FIREWORK     CLICK: FIREWORK"
         controls_3 = "P: PROJECTION     C: RESET CAMERA     R: RESTART     1-4 / F5: QUALITY     ESC: QUIT"
     screen.blit(small_font.render(controls_1, True, cream), (footer_rect.x + 15, footer_rect.y + 7))
     screen.blit(small_font.render(controls_2, True, mint), (footer_rect.x + 15, footer_rect.y + 29))
     screen.blit(small_font.render(controls_3, True, (225, 203, 169)), (footer_rect.x + 15, footer_rect.y + 51))
+
+
+# =========================================================
+# FIRST-PERSON MINIMAP
+# =========================================================
+
+def draw_minimap(screen, game, player_position, small_font):
+    """Draw a live maze map with the worm, birds, and remaining apples."""
+    window_width, window_height = screen.get_size()
+    rows = len(game.maze)
+    cols = len(game.maze[0])
+
+    panel_width = min(260, window_width - 28)
+    panel_height = min(218, max(118, window_height - 132))
+    panel_x = window_width - panel_width - 14
+    panel_y = 108
+    if panel_y + panel_height > window_height - 92:
+        panel_y = max(104, window_height - panel_height - 92)
+
+    panel_rect = pygame.Rect(panel_x, panel_y, panel_width, panel_height)
+    panel = pygame.Surface((panel_width, panel_height), pygame.SRCALPHA)
+    pygame.draw.rect(panel, (26, 47, 45, 232), panel.get_rect(), border_radius=15)
+    screen.blit(panel, panel_rect.topleft)
+    pygame.draw.rect(screen, (145, 190, 151), panel_rect, width=2, border_radius=15)
+
+    title = small_font.render("CURRENT MAZE", True, (249, 235, 205))
+    screen.blit(title, (panel_x + 12, panel_y + 8))
+
+    map_area = pygame.Rect(
+        panel_x + 10,
+        panel_y + 29,
+        panel_width - 20,
+        max(30, panel_height - 62),
+    )
+    cell_scale = min(map_area.width / cols, map_area.height / rows)
+    map_width = max(cols, int(round(cols * cell_scale)))
+    map_height = max(rows, int(round(rows * cell_scale)))
+    map_x = map_area.x + (map_area.width - map_width) // 2
+    map_y = map_area.y + (map_area.height - map_height) // 2
+    cell_width = map_width / cols
+    cell_height = map_height / rows
+
+    map_rect = pygame.Rect(map_x, map_y, map_width, map_height)
+    pygame.draw.rect(screen, (76, 105, 78), map_rect)
+
+    # A subtle floor grid keeps individual passages legible at small sizes.
+    for col in range(cols):
+        for row in range(rows):
+            left = map_x + int(round(col * cell_width))
+            top = map_y + int(round(row * cell_height))
+            right = map_x + int(round((col + 1) * cell_width))
+            bottom = map_y + int(round((row + 1) * cell_height))
+            if (col + row) % 2 == 0:
+                pygame.draw.rect(
+                    screen, (81, 112, 82),
+                    pygame.Rect(left, top, max(1, right-left), max(1, bottom-top)),
+                )
+
+    wall_color = (226, 218, 191)
+    wall_width = max(1, min(3, int(round(cell_scale * 0.20))))
+    for row, maze_row in enumerate(game.maze):
+        for col, cell in enumerate(maze_row):
+            x0 = map_x + int(round(col * cell_width))
+            x1 = map_x + int(round((col + 1) * cell_width))
+            y0 = map_y + int(round(row * cell_height))
+            y1 = map_y + int(round((row + 1) * cell_height))
+            walls = cell["walls"]
+            if walls["N"]:
+                pygame.draw.line(screen, wall_color, (x0, y0), (x1, y0), wall_width)
+            if walls["E"]:
+                pygame.draw.line(screen, wall_color, (x1, y0), (x1, y1), wall_width)
+            if walls["S"]:
+                pygame.draw.line(screen, wall_color, (x0, y1), (x1, y1), wall_width)
+            if walls["W"]:
+                pygame.draw.line(screen, wall_color, (x0, y0), (x0, y1), wall_width)
+
+    def map_point(position):
+        px = map_x + int(round(float(position[0]) / cols * map_width))
+        py = map_y + int(round(float(position[2]) / rows * map_height))
+        return (
+            max(map_x + 1, min(map_x + map_width - 1, px)),
+            max(map_y + 1, min(map_y + map_height - 1, py)),
+        )
+
+    # Finish marker, then uncollected apples and moving enemies.
+    finish_point = map_point((cols - 0.5, 0.0, rows // 2 + 0.5))
+    pygame.draw.circle(screen, (238, 239, 222), finish_point, max(2, wall_width + 1))
+
+    apple_radius = max(2, int(round(cell_scale * 0.26)))
+    for apple in game.apples:
+        if not apple.collected:
+            pygame.draw.circle(
+                screen, (255, 207, 63), map_point(apple.position_at(game.elapsed_time)),
+                apple_radius,
+            )
+
+    bird_radius = max(2, int(round(cell_scale * 0.25)))
+    for bird in game.birds:
+        pygame.draw.circle(screen, (235, 73, 82), map_point(bird.position), bird_radius)
+
+    player_point = map_point(player_position)
+    pygame.draw.circle(screen, (22, 49, 49), player_point, max(4, int(round(cell_scale * 0.43))))
+    pygame.draw.circle(screen, (94, 255, 203), player_point, max(3, int(round(cell_scale * 0.32))))
+    pygame.draw.circle(screen, (246, 255, 232), player_point, max(1, int(round(cell_scale * 0.12))))
+
+    # Compact legend beneath the map.
+    legend_y = panel_y + panel_height - 19
+    legend_items = (
+        (panel_x + 14, (94, 255, 203), "WORM"),
+        (panel_x + panel_width // 3, (235, 73, 82), "BIRDS"),
+        (panel_x + 2 * panel_width // 3, (255, 207, 63), "APPLES"),
+    )
+    for legend_x, color, label in legend_items:
+        pygame.draw.circle(screen, color, (legend_x + 3, legend_y + 5), 3)
+        legend_surface = small_font.render(label, True, (229, 229, 207))
+        screen.blit(legend_surface, (legend_x + 10, legend_y))
+
+    return panel_rect
 
 
 # =========================================================
@@ -538,7 +675,10 @@ def main():
     camera_distance = CAMERA_DISTANCE
     projection = "perspective"
     quality_mode = DEFAULT_QUALITY
+    view_mode = "GARDEN"
     top_down_mode = False
+    first_person_mode = False
+    first_person_yaw = yaw_from_heading(player_heading)
     follow_map_image = None
     follow_map_depth = None
     follow_map_target = None
@@ -566,6 +706,7 @@ def main():
     cached_depth = None
     cached_render_ms = 0.0
     cached_viewport = None
+    minimap_rect = None
     cached_frame_width = RENDER_WIDTH
     cached_frame_height = RENDER_HEIGHT
     frozen_background = None
@@ -579,7 +720,7 @@ def main():
     quality_index = QUALITY_ORDER.index(quality_mode)
 
     def start_next_level():
-        nonlocal player_position, player_heading, spark_timer
+        nonlocal player_position, player_heading, first_person_yaw, spark_timer
         nonlocal triangle_count, follow_map_image, follow_map_depth
         nonlocal follow_map_target, finish_warning_active, status_message
         nonlocal status_remaining, scene_dirty, cached_image, cached_depth
@@ -591,6 +732,11 @@ def main():
 
         player_position = create_player_position()
         player_heading = np.array([1.0, 0.0, 0.0])
+        if first_person_mode:
+            player_heading = heading_to_open_passage(
+                game.maze, player_position, player_heading
+            )
+        first_person_yaw = yaw_from_heading(player_heading)
         jump_controller.reset()
         particle_system.clear()
         spark_timer = 0.0
@@ -658,6 +804,11 @@ def main():
                         player_position = game.random_safe_teleport_position(
                             player_position
                         )
+                        if first_person_mode:
+                            player_heading = heading_to_open_passage(
+                                game.maze, player_position, player_heading
+                            )
+                            first_person_yaw = yaw_from_heading(player_heading)
                         jump_controller.reset()
                         spark_timer = 0.0
                         finish_warning_active = False
@@ -668,10 +819,18 @@ def main():
                         status_remaining = 2.5
 
                 elif event.key == pygame.K_v:
-                    top_down_mode = not top_down_mode
+                    view_mode = next_view_mode(view_mode)
+                    top_down_mode = view_mode == "FOLLOW"
+                    first_person_mode = view_mode == "FIRST_PERSON"
                     cached_viewport = None
-                    if top_down_mode:
-                        status_message = "Top-down follow view enabled — press V to return"
+                    if first_person_mode:
+                        player_heading = heading_to_open_passage(
+                            game.maze, player_position, player_heading
+                        )
+                        first_person_yaw = yaw_from_heading(player_heading)
+                        status_message = "Worm's-eye view — Q/E turn, V returns to the garden"
+                    elif top_down_mode:
+                        status_message = "Top-down follow view — press V for worm's-eye view"
                     else:
                         status_message = "Original garden camera restored"
                     status_remaining = 2.5
@@ -685,7 +844,7 @@ def main():
                     status_message = "3D firework launched from worm position"
                     status_remaining = 2.0
 
-                elif event.key == pygame.K_p and not top_down_mode:
+                elif event.key == pygame.K_p and not top_down_mode and not first_person_mode:
                     projection = (
                         "orthographic"
                         if projection == "perspective"
@@ -698,6 +857,11 @@ def main():
                     player_position = create_player_position()
                     jump_controller.reset()
                     player_heading = np.array([1.0, 0.0, 0.0])
+                    if first_person_mode:
+                        player_heading = heading_to_open_passage(
+                            game.maze, player_position, player_heading
+                        )
+                    first_person_yaw = yaw_from_heading(player_heading)
                     particle_system.clear()
                     spark_timer = 0.0
                     triangle_count = 2 + 12 * len(game.wall_boxes)
@@ -710,24 +874,38 @@ def main():
                     scene_dirty = True
 
                 elif event.key == pygame.K_c:
-                    yaw = 0.0
-                    camera_height = CAMERA_HEIGHT
-                    camera_distance = CAMERA_DISTANCE
-                    scene_dirty = True
+                    if first_person_mode:
+                        player_heading = heading_to_open_passage(
+                            game.maze, player_position, [1.0, 0.0, 0.0]
+                        )
+                        first_person_yaw = yaw_from_heading(player_heading)
+                    elif not top_down_mode:
+                        yaw = 0.0
+                        camera_height = CAMERA_HEIGHT
+                        camera_distance = CAMERA_DISTANCE
+                        scene_dirty = True
 
                 elif event.key == pygame.K_q and not top_down_mode:
-                    yaw -= CAMERA_YAW_STEP
-                    scene_dirty = True
+                    if first_person_mode:
+                        first_person_yaw -= FIRST_PERSON_TURN_STEP
+                        player_heading = heading_from_yaw(first_person_yaw)
+                    else:
+                        yaw -= CAMERA_YAW_STEP
+                        scene_dirty = True
 
                 elif event.key == pygame.K_e and not top_down_mode:
-                    yaw += CAMERA_YAW_STEP
-                    scene_dirty = True
+                    if first_person_mode:
+                        first_person_yaw += FIRST_PERSON_TURN_STEP
+                        player_heading = heading_from_yaw(first_person_yaw)
+                    else:
+                        yaw += CAMERA_YAW_STEP
+                        scene_dirty = True
 
-                elif event.key == pygame.K_PAGEUP and not top_down_mode:
+                elif event.key == pygame.K_PAGEUP and not top_down_mode and not first_person_mode:
                     camera_height = min(22.0, camera_height + CAMERA_HEIGHT_STEP)
                     scene_dirty = True
 
-                elif event.key == pygame.K_PAGEDOWN and not top_down_mode:
+                elif event.key == pygame.K_PAGEDOWN and not top_down_mode and not first_person_mode:
                     camera_height = max(3.0, camera_height - CAMERA_HEIGHT_STEP)
                     scene_dirty = True
 
@@ -745,13 +923,19 @@ def main():
                     status_message = f"Quality mode: {quality_mode}"
                     status_remaining = 2.0
 
-            elif event.type == pygame.MOUSEWHEEL and not top_down_mode:
+            elif event.type == pygame.MOUSEWHEEL and not top_down_mode and not first_person_mode:
                 camera_distance = float(
                     np.clip(camera_distance - event.y * ZOOM_STEP, 8.0, 45.0)
                 )
                 scene_dirty = True
 
             elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                if (
+                    first_person_mode
+                    and minimap_rect is not None
+                    and minimap_rect.collidepoint(event.pos)
+                ):
+                    continue
                 # Preserve the original click-to-firework interaction.
                 # The click is cast into 3D and intersected with ground Y=0.
                 # Use the camera snapshot belonging to the frame currently
@@ -796,7 +980,12 @@ def main():
         # M8: HORIZONTAL MOVEMENT AND WALL COLLISION
         # -------------------------------------------------
         keys = pygame.key.get_pressed()
-        movement_yaw = 0.0 if top_down_mode else yaw
+        if top_down_mode:
+            movement_yaw = 0.0
+        elif first_person_mode:
+            movement_yaw = first_person_yaw
+        else:
+            movement_yaw = yaw
         direction = (
             np.zeros(3, dtype=float)
             if game.level_completed
@@ -804,7 +993,9 @@ def main():
         )
 
         moving = np.linalg.norm(direction) > 1e-8
-        if moving:
+        # In first-person, the camera heading is independent from strafing or
+        # walking backwards. Q/E explicitly turns both the camera and worm.
+        if moving and not first_person_mode:
             player_heading = direction.copy()
 
         player_position = move_player(
@@ -833,6 +1024,11 @@ def main():
 
         if collision is not None:
             player_position = create_player_position()
+            if first_person_mode:
+                player_heading = heading_to_open_passage(
+                    game.maze, player_position, player_heading
+                )
+                first_person_yaw = yaw_from_heading(player_heading)
             jump_controller.reset()
             spark_timer = 0.0
             status_message = f"Hit by {collision}! Returned to START"
@@ -965,6 +1161,73 @@ def main():
             cached_frame_height = view_height
             active_projection = "orthographic"
             active_triangle_count = 2 + 12 * len(game.wall_boxes)
+        elif first_person_mode:
+            # The first-person camera must move with the worm, so the maze is
+            # rasterized each frame. Cap its internal height to keep the
+            # software renderer responsive; all visible world objects remain
+            # genuine depth-tested 3D meshes.
+            first_height = min(
+                RENDER_HEIGHT, FIRST_PERSON_HEIGHT_BY_QUALITY[quality_mode]
+            )
+            first_width = max(
+                1, int(round(first_height * RENDER_WIDTH / RENDER_HEIGHT))
+            )
+            focal_length = first_person_focal_length(first_height)
+            _, ortho_scale = projection_scales(first_height)
+            active_eye, active_target = first_person_camera_pose(
+                player_position, player_heading
+            )
+            render_start = time.perf_counter()
+            frame_image, frame_depth = render_maze(
+                game.maze,
+                width=first_width,
+                height=first_height,
+                camera_position=active_eye,
+                target=active_target,
+                focal_length=focal_length,
+                projection="perspective",
+                ortho_scale=ortho_scale,
+                include_landscape=False,
+                include_clouds=False,
+                wall_boxes=game.wall_boxes,
+                frustum_cull=True,
+                max_view_distance=5.0,
+                fast_mode=True,
+            )
+            render_game_objects(
+                frame_image,
+                frame_depth,
+                game,
+                player_position,
+                player_heading,
+                active_eye,
+                active_target,
+                focal_length,
+                projection="perspective",
+                ortho_scale=ortho_scale,
+                draw_player=False,
+                cull_objects=True,
+                max_object_distance=5.0,
+            )
+            frame_surface = pygame.image.frombuffer(
+                np.ascontiguousarray(frame_image).tobytes(),
+                (first_width, first_height),
+                "RGB",
+            ).copy()
+            draw_particles_3d(
+                frame_surface,
+                particle_system,
+                active_eye,
+                active_target,
+                "perspective",
+                frame_depth,
+            )
+            cached_render_ms = (time.perf_counter() - render_start) * 1000.0
+            cached_frame_width = first_width
+            cached_frame_height = first_height
+            active_projection = "perspective"
+            active_ortho_scale = None
+            active_triangle_count = 2 + 12 * len(game.wall_boxes)
         else:
             camera_eye = calculate_camera_position(
                 garden_target,
@@ -1052,8 +1315,18 @@ def main():
             quality_mode,
             active_triangle_count,
             clock.get_fps(),
-            camera_mode=("FOLLOW" if top_down_mode else "GARDEN"),
+            camera_mode=(
+                "FOLLOW" if top_down_mode
+                else "FIRST PERSON" if first_person_mode
+                else "GARDEN"
+            ),
+            render_width=cached_frame_width,
+            render_height=cached_frame_height,
         )
+        if first_person_mode and not game.level_completed:
+            minimap_rect = draw_minimap(screen, game, player_position, small_font)
+        else:
+            minimap_rect = None
         if game.level_completed:
             if frozen_background is None:
                 frozen_background = screen.copy()

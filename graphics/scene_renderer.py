@@ -110,10 +110,31 @@ def _draw_sphere(image, depth, position, scale, color, camera_position,
     )
 
 
+def _sphere_in_camera_view(position, radius, camera_position, basis,
+                            focal_length, width, height, max_distance=None):
+    """Reject whole animated object models outside the perspective frustum."""
+    relative = np.asarray(position, dtype=float) - np.asarray(camera_position, dtype=float)
+    right, up, forward = basis
+    camera_x = float(np.dot(relative, right))
+    camera_y = float(np.dot(relative, up))
+    camera_z = float(np.dot(relative, forward))
+    if camera_z + radius <= _NEAR_PLANE:
+        return False
+    if max_distance is not None and camera_z - radius > max_distance:
+        return False
+    visible_depth = max(_NEAR_PLANE, camera_z + radius)
+    horizontal_limit = width * 0.5 / focal_length * visible_depth + radius
+    vertical_limit = height * 0.5 / focal_length * visible_depth + radius
+    return (
+        abs(camera_x) <= horizontal_limit
+        and abs(camera_y) <= vertical_limit
+    )
+
 def render_game_objects(image, depth_buffer, game, player_position,
                         player_heading, camera_position, target,
                         focal_length, projection="perspective",
-                        ortho_scale=45.0):
+                        ortho_scale=45.0, draw_player=True,
+                        cull_objects=False, max_object_distance=None):
     """Render water, apples, birds, worm, and start/finish as real 3D meshes.
 
     The function updates the supplied depth buffer, so objects correctly
@@ -130,9 +151,15 @@ def render_game_objects(image, depth_buffer, game, player_position,
     basis = camera_basis(camera_position, target)
 
     # Flat low-polygon discs read as dark water pools on the ground.
+    image_height, image_width, _ = image.shape
     for hole in game.water_holes:
         center = hole.position.copy()
         center[1] = 0.012
+        if cull_objects and not _sphere_in_camera_view(
+            center, 0.34, camera_position, basis, focal_length,
+            image_width, image_height, max_object_distance,
+        ):
+            continue
         draw_mesh(
             image, depth_buffer, _DISC, center, (0.29, 1.0, 0.23),
             (47, 149, 160), camera_position, basis, focal_length,
@@ -150,6 +177,11 @@ def render_game_objects(image, depth_buffer, game, player_position,
         if apple.collected:
             continue
         center = apple.position_at(game.elapsed_time)
+        if cull_objects and not _sphere_in_camera_view(
+            center, 0.52, camera_position, basis, focal_length,
+            image_width, image_height, max_object_distance,
+        ):
+            continue
         apple_color = (224, 55, 74) if apple.kind == "silver" else (255, 190, 75)
         _draw_sphere(
             image, depth_buffer, center, (0.17, 0.205, 0.16),
@@ -200,6 +232,11 @@ def render_game_objects(image, depth_buffer, game, player_position,
     for bird in game.birds:
         heading = bird.heading()
         center = bird.position.copy()
+        if cull_objects and not _sphere_in_camera_view(
+            center, 0.48, camera_position, basis, focal_length,
+            image_width, image_height, max_object_distance,
+        ):
+            continue
         _draw_sphere(
             image, depth_buffer, center, (0.22, 0.105, 0.15),
             (104, 116, 153), camera_position, basis, focal_length,
@@ -236,47 +273,48 @@ def render_game_objects(image, depth_buffer, game, player_position,
             projection=projection, ortho_scale=ortho_scale,
         )
 
-    # Worm body is made from overlapping low-poly 3D segments.
-    heading = np.asarray(player_heading, dtype=float)
-    horizontal = np.array([heading[0], 0.0, heading[2]], dtype=float)
-    length = np.linalg.norm(horizontal)
-    if length < 1e-8:
-        horizontal = np.array([1.0, 0.0, 0.0])
-    else:
-        horizontal /= length
+    if draw_player:
+        # Worm body is made from overlapping low-poly 3D segments.
+        heading = np.asarray(player_heading, dtype=float)
+        horizontal = np.array([heading[0], 0.0, heading[2]], dtype=float)
+        length = np.linalg.norm(horizontal)
+        if length < 1e-8:
+            horizontal = np.array([1.0, 0.0, 0.0])
+        else:
+            horizontal /= length
 
-    # A teal-to-lime gradient keeps the worm distinct from the grassy floor,
-    # especially in the overhead follow-camera mode.
-    worm_segments = [
-        (0.14, (38, 133, 111)),
-        (0.15, (54, 166, 119)),
-        (0.16, (91, 199, 128)),
-        (0.19, (164, 232, 112)),
-    ]
-    head_position = np.asarray(player_position, dtype=float).copy()
-    for index, (radius, color) in enumerate(worm_segments):
-        segment_position = head_position - horizontal * (0.16 * (3 - index))
-        _draw_sphere(
-            image, depth_buffer, segment_position,
-            (radius, radius * 0.86, radius), color,
-            camera_position, basis, focal_length, projection, ortho_scale,
-        )
+        # A teal-to-lime gradient keeps the worm distinct from the grassy floor,
+        # especially in the overhead follow-camera mode.
+        worm_segments = [
+            (0.14, (38, 133, 111)),
+            (0.15, (54, 166, 119)),
+            (0.16, (91, 199, 128)),
+            (0.19, (164, 232, 112)),
+        ]
+        head_position = np.asarray(player_position, dtype=float).copy()
+        for index, (radius, color) in enumerate(worm_segments):
+            segment_position = head_position - horizontal * (0.16 * (3 - index))
+            _draw_sphere(
+                image, depth_buffer, segment_position,
+                (radius, radius * 0.86, radius), color,
+                camera_position, basis, focal_length, projection, ortho_scale,
+            )
 
-    # Small paired eyes give the leading segment a clear facing direction.
-    side_vector = np.array([-horizontal[2], 0.0, horizontal[0]])
-    eye_base = head_position + horizontal * 0.12 + np.array([0.0, 0.045, 0.0])
-    for side in (-1.0, 1.0):
-        eye_position = eye_base + side_vector * (0.065 * side)
-        draw_mesh(
-            image, depth_buffer, _SMALL_SPHERE, eye_position, (0.040, 0.044, 0.040),
-            (255, 250, 232), camera_position, basis, focal_length,
-            projection=projection, ortho_scale=ortho_scale,
-        )
-        pupil_position = eye_position + horizontal * 0.026 + np.array([0.0, 0.0, 0.0])
-        _draw_sphere(
-            image, depth_buffer, pupil_position, (0.018, 0.022, 0.018),
-            (42, 55, 52), camera_position, basis, focal_length,
-            projection, ortho_scale,
-        )
+        # Small paired eyes give the leading segment a clear facing direction.
+        side_vector = np.array([-horizontal[2], 0.0, horizontal[0]])
+        eye_base = head_position + horizontal * 0.12 + np.array([0.0, 0.045, 0.0])
+        for side in (-1.0, 1.0):
+            eye_position = eye_base + side_vector * (0.065 * side)
+            draw_mesh(
+                image, depth_buffer, _SMALL_SPHERE, eye_position, (0.040, 0.044, 0.040),
+                (255, 250, 232), camera_position, basis, focal_length,
+                projection=projection, ortho_scale=ortho_scale,
+            )
+            pupil_position = eye_position + horizontal * 0.026 + np.array([0.0, 0.0, 0.0])
+            _draw_sphere(
+                image, depth_buffer, pupil_position, (0.018, 0.022, 0.018),
+                (42, 55, 52), camera_position, basis, focal_length,
+                projection, ortho_scale,
+            )
 
 

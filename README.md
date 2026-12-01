@@ -22,15 +22,15 @@ Run commands from the project root (the folder containing `maze_preview.py`). Te
 |---|---|
 | `W`, `A`, `S`, `D` or arrow keys | Move relative to the active camera view |
 | `T` | Teleport to a random safe, distant cell inside the maze |
-| `V` | Toggle the top-down follow camera and the original orbit camera |
+| `V` | Cycle garden view → top-down follow view → worm's-eye first-person view → garden view |
 | `SPACE` | Jump |
 | `F` | Launch a firework from the worm |
 | Left mouse click | Launch a firework at the clicked ground position |
 | `P` | Switch projection (original garden view) |
-| `Q` / `E` | Orbit the camera left / right (garden view) |
+| `Q` / `E` | Orbit camera left / right (garden) or turn left / right (first-person) |
 | `PAGE UP` / `PAGE DOWN` | Raise / lower the camera (garden view) |
 | Mouse wheel | Zoom in / out (garden view) |
-| `C` | Reset the camera |
+| `C` | Reset the garden camera or re-align first-person toward an open passage |
 | `R` | Restart the game and reset score |
 | `1` / `2` / `3` / `4` | FAST / BALANCED / HIGH / NATIVE quality |
 | `F5` | Cycle quality modes |
@@ -38,17 +38,17 @@ Run commands from the project root (the folder containing `maze_preview.py`). Te
 
 ## Visual quality
 
-The game uses a stylized, low-poly fairytale art direction rather than photorealistic assets. The latest visual pass increases the internal framebuffer resolution, uses denser rounded meshes for the worm and scenery, applies bilinear filtering to repeating textures, and uses softer, less noisy grass and larger stone blocks. The default quality is **BALANCED** (480 framebuffer pixels high). Use `1` for FAST (360 px), `3` for HIGH (640 px), or `4` for NATIVE (the current window resolution). `2` selects BALANCED. Higher modes render more pixels and can reduce frame rate because the renderer is CPU-based; the static garden is cached, but moving objects are rendered each frame.
+The game uses a stylized, low-poly fairytale art direction rather than photorealistic assets. The latest visual pass increases the internal framebuffer resolution, uses denser rounded meshes for the worm and scenery, applies bilinear filtering to repeating textures, and uses softer, less noisy grass and larger stone blocks. The default quality is **BALANCED** (480 framebuffer pixels high). Use `1` for FAST (360 px), `3` for HIGH (640 px), or `4` for NATIVE (the current window resolution). `2` selects BALANCED. Higher modes render more pixels and can reduce frame rate because the renderer is CPU-based; the static garden is cached, but moving objects are rendered each frame. The first-person view uses a separate resolution budget: FAST (200 px high), BALANCED (240 px), HIGH (280 px), and NATIVE (up to 320 px). This keeps the moving-camera render more practical while allowing the quality hotkeys to trade performance for clarity.
 
 ## Game rules
 
-Collect all four apples (three silver apples worth 50 points each and one gold apple worth 100 points), then reach the finish. Touching the finish before collecting all apples no longer moves the worm; it simply displays a reminder. Water hazards and birds return the worm to the start when a collision occurs. Jumping can clear water hazards. Press `T` to teleport to a random safe cell away from the current position, water, uncollected apples, and nearby birds. Press `V` to switch to a scrolling top-down follow view; press it again to restore the orbit camera. The overhead view is world-aligned and uses a cached full-maze render to remain responsive. Its viewport follows the worm and keeps the character centered where the outer garden margin allows. Camera orbit/height/zoom controls apply to the original garden view; use `V` to switch back before using them. The maze and its game objects are regenerated on each completed level; score carries forward between levels. Restart resets the score and level.
+Collect all four apples (three red apples worth 50 points each and one gold apple worth 100 points), then reach the finish. Touching the finish before collecting all apples no longer moves the worm; it simply displays a reminder. Water hazards and birds return the worm to the start when a collision occurs. Jumping can clear water hazards. Press `T` to teleport to a random safe cell away from the current position, water, uncollected apples, and nearby birds. Press `V` to cycle through three views: the original garden orbit camera, a scrolling top-down follow view, and a worm's-eye first-person view. Pressing `V` again returns to the garden view. The overhead view is world-aligned and uses a cached full-maze render to remain responsive. The first-person camera sits at the worm's eye height, follows its facing direction, and uses `Q` / `E` to turn; `WASD` / arrow keys move relative to that facing direction. Its live minimap draws the actual maze walls, the worm in mint, moving birds in red, and remaining apples in yellow. On entry, the first-person view automatically faces an available passage rather than a closed wall. The moving first-person renderer uses a 200–320-pixel internal height depending on the selected quality and skips outer garden props and cloud work that are not useful from inside the labyrinth. Garden orbit/height/zoom controls apply to the original garden view. The maze and its game objects are regenerated on each completed level; score carries forward between levels. Restart resets the score and level.
 
 ## Project structure
 
 - `config.py`: maze and world dimensions, movement, jumping, and hazard constants.
 - `world/`: maze generation and conversion of maze walls into 3D boxes.
-- `graphics/`: vectors, model transforms, meshes, camera/projection, rasterization, lighting, procedural textures, 3D gameplay objects, the fairytale landscape, and the cached top-down follow-camera renderer.
+- `graphics/`: vectors, model transforms, meshes, camera/projection, rasterization, lighting, procedural textures, 3D gameplay objects, the fairytale landscape, the cached top-down follow-camera renderer, and first-person camera helpers.
 - `physics/`: horizontal movement, wall collision, jumping, and hazard collisions.
 - `game/`: game state, collectibles, birds, hazards, and level progression.
 - `maze_preview.py`: interactive Pygame game loop, camera controls, HUD, and particle effects.
@@ -93,4 +93,6 @@ The game loop targets up to 120 FPS (`TARGET_FPS` in `maze_preview.py`). This is
 - Reaching the finish after collecting all four apples now pauses the completed level and shows a congratulations screen. Click **NEXT LEVEL**, or press **Enter** / **Space**, to generate the next maze. The total score is preserved. The finished 3D frame is cached behind this screen instead of being rasterized repeatedly.
 - Dynamic objects use lighter low-polygon spheres, small 3D cube meshes for tiny stems/leaves/wings, and a streamlined per-object transform path. This reduces CPU-side triangle and array work without replacing real 3D models with impostors.
 - The game loop remains capped at 120 FPS. Actual FPS depends on your laptop, selected quality mode, and the amount of visible geometry; use **1 (FAST)** for the smoothest performance or **2 (BALANCED)** for a sharper image.
+- `V` now cycles through garden, top-down follow, and worm's-eye first-person views. The first-person camera follows the worm's heading; `Q` / `E` turn it, and its minimap tracks the player, birds, and remaining apples.
+- First-person rendering reuses the current level's wall-box geometry, culls walls and objects outside the view, skips the outer landscape and cloud background work, and avoids drawing the worm model from inside its own head. To keep the moving camera responsive, its maze walls use flat-shaded 3D triangles rather than texture sampling; the walls, floor, and gameplay objects still use real 3D geometry and the depth buffer.
 
